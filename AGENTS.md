@@ -110,7 +110,8 @@ Google-Docs-mobile-style bottom page rail: edit several pages in one session and
 
 **UI** (`components/PageRail.tsx`):
 - Footer in the body flex column (below `<main>`, `<main>` is `flex-1 min-h-0` and shrinks to make room)
-- Horizontally swipeable row of page cards (title + first-line preview) + trailing dashed **+** card → new page appended at the end and activated; cards auto-scroll the active card into view
+- **Collapsed by default**: a small chevron toggle sits bottom-center of the screen; tap to expand (chevron flips to down and moves above the rail, centered), tap again to collapse. Purely manual — independent of the mobile soft keyboard; state resets to collapsed on reload
+- Expanded: horizontally swipeable row of page cards (title + first-line preview) + trailing borderless **+** button → new page appended at the end and activated; cards auto-scroll the active card into view
 - Tap card → switch page (textarea scroll + gutter transform reset to top)
 - Pencil on the active card → inline rename (Enter/blur commits, Esc cancels, empty titles rejected)
 - Trash on the active card → two-tap confirm (2.5s window); the only remaining page can't be deleted; deleting the active page activates the nearest neighbor

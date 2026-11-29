@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Plus, Pencil, Trash2, AlertTriangle } from 'lucide-react';
+import { Plus, Pencil, Trash2, AlertTriangle, ChevronUp, ChevronDown } from 'lucide-react';
 import { EditorPage, ThemeMode } from '../types';
 
 interface PageRailProps {
@@ -13,10 +13,12 @@ interface PageRailProps {
   onDelete: (id: string) => void;
 }
 
-// Google-Docs-mobile-style bottom page rail: a horizontally swipeable row of
-// page cards plus a trailing "+" card. The active card carries inline rename
-// (pencil) and two-tap delete (trash) actions. Scroller CSS lives in
-// index.html (.page-rail), mirroring the header toolbar pattern.
+// Google-Docs-mobile-style bottom page rail, collapsed by default: a small
+// chevron toggle sits bottom-center; tapping it expands the rail (the toggle
+// moves above it and flips to chevron-down), tapping again collapses. The
+// state is purely manual — independent of the mobile soft keyboard. Cards
+// carry inline rename (pencil) and two-tap delete (trash) actions. Scroller
+// CSS lives in index.html (.page-rail), mirroring the header toolbar pattern.
 export const PageRail: React.FC<PageRailProps> = ({
   pages,
   activePageId,
@@ -30,6 +32,7 @@ export const PageRail: React.FC<PageRailProps> = ({
   const isTerminal = themeMode === 'terminal';
   const isVSCode = themeMode === 'vscode';
 
+  const [expanded, setExpanded] = useState(false); // collapsed by default
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -37,10 +40,10 @@ export const PageRail: React.FC<PageRailProps> = ({
   const activeCardRef = useRef<HTMLDivElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
 
-  // Keep the active card visible when switching/adding pages
+  // Keep the active card visible when switching/adding pages or expanding
   useEffect(() => {
     activeCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
-  }, [activePageId, pages.length]);
+  }, [activePageId, pages.length, expanded]);
 
   // Focus + select the title text when inline rename opens
   useEffect(() => {
@@ -50,35 +53,6 @@ export const PageRail: React.FC<PageRailProps> = ({
   useEffect(() => () => {
     if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
   }, []);
-
-  // --- Mobile soft keyboard: hide the rail while typing ---
-  // On touch devices the virtual keyboard eats roughly half the viewport, so
-  // the rail gets out of the way while the editor textarea has focus — except
-  // while a page title is being renamed, because the rename input lives here.
-  // Detection is coarse-pointer + textarea focus (no visualViewport heuristics
-  // — Android adjustResize shrinks innerHeight, which breaks height-delta math).
-  const [editorFocused, setEditorFocused] = useState(false);
-  useEffect(() => {
-    const coarsePointer =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(pointer: coarse)').matches;
-    if (!coarsePointer) return;
-    // focusout fires before the new target receives focus, so defer until
-    // document.activeElement has settled
-    const syncEditorFocus = () => setTimeout(() => {
-      setEditorFocused(document.activeElement instanceof HTMLTextAreaElement);
-    }, 0);
-    document.addEventListener('focusin', syncEditorFocus);
-    document.addEventListener('focusout', syncEditorFocus);
-    return () => {
-      document.removeEventListener('focusin', syncEditorFocus);
-      document.removeEventListener('focusout', syncEditorFocus);
-    };
-  }, []);
-  const hiddenForKeyboard = editorFocused && renamingId === null;
-
-  // Soft keyboard is up for typing (and not renaming) → the whole rail steps aside
-  if (hiddenForKeyboard) return null;
 
   const startRename = (page: EditorPage) => {
     if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
@@ -112,6 +86,18 @@ export const PageRail: React.FC<PageRailProps> = ({
   };
 
   // --- Theme classes ---
+
+  // Outer footer wrapper: collapses to just the toggle button height, so the
+  // chevron sits bottom-center of the screen whether the rail is shown or not
+  const footerClass = 'relative z-10 flex flex-col items-center shrink-0';
+
+  const toggleBtnClass = `flex h-7 w-14 shrink-0 items-center justify-center cursor-pointer transition-all duration-150 ${
+    isTerminal
+      ? 'text-terminal hover:bg-terminal-green'
+      : isVSCode
+      ? 'rounded text-[#858585] hover:bg-[#007acc]/15 hover:text-[#3794ff]'
+      : 'rounded-lg text-[#999999] hover:bg-[#ffd700]/15 hover:text-[#ffd700]'
+  }`;
 
   const railClass = (() => {
     if (isTerminal) return 'relative z-10 flex items-center gap-2 px-2 border-t-2 border-terminal bg-terminal-black shrink-0';
@@ -185,87 +171,101 @@ export const PageRail: React.FC<PageRailProps> = ({
   };
 
   return (
-    <div className={railClass}>
-      <div className="page-rail min-w-0 flex-1">
-        <div className="page-rail-row flex items-center gap-2 py-2">
-          {pages.map((page) => {
-            const active = page.id === activePageId;
-            const confirming = confirmDeleteId === page.id;
-            if (renamingId === page.id) {
-              return (
-                <div key={page.id} className={`${getCardClass(true)} cursor-text`}>
-                  <input
-                    ref={renameInputRef}
-                    value={draftTitle}
-                    onChange={(e) => setDraftTitle(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') commitRename();
-                      else if (e.key === 'Escape') cancelRename();
-                    }}
-                    onBlur={commitRename}
-                    placeholder="Page title"
-                    maxLength={60}
-                    className={renameInputClass}
-                  />
-                </div>
-              );
-            }
-            return (
-              <div
-                key={page.id}
-                ref={active ? activeCardRef : undefined}
-                className={getCardClass(active)}
-                onClick={() => !confirming && onSelect(page.id)}
-                title={active ? page.title : `${page.title} — ${previewOf(page)}`}
+    <div className={footerClass}>
+      {/* Collapsed by default: chevron-up expands the rail; while expanded the
+          chevron flips to down and moves above the rail, centered */}
+      <button
+        onClick={() => setExpanded((prev) => !prev)}
+        className={toggleBtnClass}
+        title={expanded ? 'Hide pages' : 'Show pages'}
+        aria-expanded={expanded}
+      >
+        {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
+      </button>
+      {expanded && (
+        <div className={`${railClass} w-full`}>
+          <div className="page-rail min-w-0 flex-1">
+            <div className="page-rail-row flex items-center gap-2 py-2">
+              {pages.map((page) => {
+                const active = page.id === activePageId;
+                const confirming = confirmDeleteId === page.id;
+                if (renamingId === page.id) {
+                  return (
+                    <div key={page.id} className={`${getCardClass(true)} cursor-text`}>
+                      <input
+                        ref={renameInputRef}
+                        value={draftTitle}
+                        onChange={(e) => setDraftTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') commitRename();
+                          else if (e.key === 'Escape') cancelRename();
+                        }}
+                        onBlur={commitRename}
+                        placeholder="Page title"
+                        maxLength={60}
+                        className={renameInputClass}
+                      />
+                    </div>
+                  );
+                }
+                return (
+                  <div
+                    key={page.id}
+                    ref={active ? activeCardRef : undefined}
+                    className={getCardClass(active)}
+                    onClick={() => !confirming && onSelect(page.id)}
+                    title={active ? page.title : `${page.title} — ${previewOf(page)}`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className={`truncate ${cardTitleClass}`}>{page.title}</div>
+                      <div className={snippetClass}>{previewOf(page)}</div>
+                    </div>
+                    {active && (
+                      <>
+                        <button
+                          className={actionBtnClass}
+                          title="Rename page"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            startRename(page);
+                          }}
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                        <button
+                          className={`${actionBtnClass} ${
+                            confirming
+                              ? '!text-red-500 hover:!bg-red-500/20 hover:!text-red-500'
+                              : pages.length <= 1
+                              ? 'pointer-events-none opacity-30'
+                              : ''
+                          }`}
+                          title={confirming ? 'Tap again to delete' : pages.length <= 1 ? 'Cannot delete the only page' : 'Delete page (tap twice)'}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteTap(page.id);
+                          }}
+                        >
+                          {confirming ? <AlertTriangle className="h-3 w-3" /> : <Trash2 className="h-3 w-3" />}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+              {/* New page button — always at the end of the row, like Google Docs */}
+              <button
+                className={addBtnClass}
+                onClick={() => canAdd && onAdd()}
+                title={canAdd ? 'New page' : `Page limit reached (${pages.length})`}
+                disabled={!canAdd}
               >
-                <div className="min-w-0 flex-1">
-                  <div className={`truncate ${cardTitleClass}`}>{page.title}</div>
-                  <div className={snippetClass}>{previewOf(page)}</div>
-                </div>
-                {active && (
-                  <>
-                    <button
-                      className={actionBtnClass}
-                      title="Rename page"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        startRename(page);
-                      }}
-                    >
-                      <Pencil className="h-3 w-3" />
-                    </button>
-                    <button
-                      className={`${actionBtnClass} ${
-                        confirming
-                          ? '!text-red-500 hover:!bg-red-500/20 hover:!text-red-500'
-                          : pages.length <= 1
-                          ? 'pointer-events-none opacity-30'
-                          : ''
-                      }`}
-                      title={confirming ? 'Tap again to delete' : pages.length <= 1 ? 'Cannot delete the only page' : 'Delete page (tap twice)'}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteTap(page.id);
-                      }}
-                    >
-                      {confirming ? <AlertTriangle className="h-3 w-3" /> : <Trash2 className="h-3 w-3" />}
-                    </button>
-                  </>
-                )}
-              </div>
-            );
-          })}
-          {/* New page card — always at the end of the row, like Google Docs */}
-          <button
-            className={addBtnClass}
-            onClick={() => canAdd && onAdd()}
-            title={canAdd ? 'New page' : `Page limit reached (${pages.length})`}
-            disabled={!canAdd}
-          >
-            <Plus className="h-4 w-4" />
-          </button>
+                <Plus className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };
