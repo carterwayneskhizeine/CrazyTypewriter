@@ -1,3 +1,13 @@
+// Editor page (multi-page support, Google-Docs-style bottom rail)
+export interface EditorPage {
+  id: string;
+  title: string;
+  content: string;
+}
+
+// Theme is defined here so components (PageRail) can share it with App
+export type ThemeMode = 'terminal' | 'vscode' | 'modern';
+
 export interface PowerConfig {
   gravity: number;
   particleCount: number;

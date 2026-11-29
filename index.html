@@ -1382,6 +1382,30 @@
       .header-tools-row > * {
         flex-shrink: 0;
       }
+
+      /* Bottom page rail (Google-Docs-style multi-page switcher): same swipe
+         pattern as the header toolbar — the scroller hides its scrollbar and
+         the inner row never wraps, so overflowing cards stay reachable. */
+      .page-rail {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        overflow-y: hidden;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+      }
+
+      .page-rail::-webkit-scrollbar {
+        display: none;
+      }
+
+      .page-rail-row {
+        flex-shrink: 0;
+        min-width: 100%;
+      }
+
+      .page-rail-row > * {
+        flex-shrink: 0;
+      }
     </style>
   </head>
   <body>

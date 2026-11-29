@@ -5,8 +5,19 @@ import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
 import rehypeHighlight from 'rehype-highlight';
 import { MermaidDiagram } from './components/MermaidDiagram';
+import { PageRail } from './components/PageRail';
 import { getCaretCoordinates } from './utils/caret';
-import { PowerConfig, Particle, PowerLevel, User, SyncStatus } from './types';
+import {
+  createPage,
+  firstPage,
+  loadLocalPages,
+  MAX_PAGES,
+  nextDefaultTitle,
+  parsePagesEnvelope,
+  saveLocalPages,
+  serializePages,
+} from './utils/pages';
+import { PowerConfig, Particle, PowerLevel, User, SyncStatus, EditorPage, ThemeMode } from './types';
 import { useSync } from './hooks/useSync';
 import { useWorkspaces } from './hooks/useWorkspaces';
 
@@ -78,10 +89,21 @@ const extractMermaidCode = (children: React.ReactNode): string | null => {
 const random = (min: number, max: number) => Math.random() * (max - min) + min;
 
 type ViewMode = 'edit' | 'preview';
-type ThemeMode = 'terminal' | 'vscode' | 'modern';
 
 export default function App() {
-  const [text, setText] = useState<string>('');
+  // Multi-page document state. `text` is derived from the active page so every
+  // existing consumer (copy/send/preview/gutter/char count) keeps working.
+  const localPages = useMemo(() => loadLocalPages(), []);
+  const [pages, setPages] = useState<EditorPage[]>(() => localPages?.pages ?? [firstPage()]);
+  const [activePageId, setActivePageId] = useState<string>(() => localPages?.activePageId ?? pages[0].id);
+  // Stable ref so sync callbacks can resolve the active page without being
+  // re-created on every page switch (that would reconnect the socket)
+  const activePageIdRef = useRef(activePageId);
+  useEffect(() => { activePageIdRef.current = activePageId; }, [activePageId]);
+
+  const activePage = pages.find((p) => p.id === activePageId) ?? pages[0];
+  const text = activePage?.content ?? '';
+
   const [combo, setCombo] = useState(0);
   const [maxCombo, setMaxCombo] = useState(0);
   const [config, setConfig] = useState<PowerConfig>(() => {
@@ -115,21 +137,78 @@ export default function App() {
   const [loginError, setLoginError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  // Stable callback for sync content updates to prevent reconnection cycles
-  const handleContentReceived = useCallback((content: string) => {
-    setText(content);
+  // Stable callback for sync content updates to prevent reconnection cycles.
+  // Multi-page-aware: a pages envelope replaces the collection, while legacy
+  // plain-text content (pre-multi-page server documents) lands in the active page.
+  const applySyncedContent = useCallback((content: string) => {
+    const incomingPages = parsePagesEnvelope(content);
+    if (incomingPages) {
+      setPages(incomingPages);
+      setActivePageId((prev) =>
+        incomingPages.some((p) => p.id === prev) ? prev : incomingPages[0].id
+      );
+    } else {
+      setPages((prev) =>
+        prev.map((p) => (p.id === activePageIdRef.current ? { ...p, content } : p))
+      );
+    }
   }, []);
+
+  // The whole collection travels through the single-document sync channel as a
+  // tagged JSON envelope (the server treats content as an opaque string)
+  const syncPayload = useMemo(() => serializePages(pages), [pages]);
 
   // Multi-device sync
   const { syncStatus, manualSync, refreshSync } = useSync({
     user,
-    text,
-    onContentReceived: handleContentReceived,
+    text: syncPayload,
+    onContentReceived: applySyncedContent,
     debounceMs: parseInt(import.meta.env.VITE_SYNC_DEBOUNCE_MS || '1500', 10)
   });
 
   // WhiteNote workspace selector (send target)
   const { workspaces, loading: workspacesLoading, selectedWorkspaceId, setSelectedWorkspaceId } = useWorkspaces({ user });
+
+  // --- Page Operations (bottom rail) ---
+
+  const updateActiveContent = useCallback((content: string) => {
+    setPages((prev) => prev.map((p) => (p.id === activePageIdRef.current ? { ...p, content } : p)));
+  }, []);
+
+  const handleAddPage = () => {
+    if (pages.length >= MAX_PAGES) return;
+    const page = createPage(nextDefaultTitle(pages), '');
+    setPages((prev) => (prev.length >= MAX_PAGES ? prev : [...prev, page]));
+    setActivePageId(page.id);
+  };
+
+  const handleRenamePage = (id: string, title: string) => {
+    setPages((prev) => prev.map((p) => (p.id === id ? { ...p, title } : p)));
+  };
+
+  const handleDeletePage = (id: string) => {
+    if (pages.length <= 1) return; // never leave the app without a page
+    const idx = pages.findIndex((p) => p.id === id);
+    const next = pages.filter((p) => p.id !== id);
+    setPages(next);
+    // If the deleted page was active, move to its nearest neighbor
+    if (id === activePageId) {
+      setActivePageId((next[Math.max(0, idx - 1)] ?? next[0]).id);
+    }
+  };
+
+  // Persist pages locally so they survive reloads (also the store for
+  // anonymous users; logged-in users get server content on connect)
+  useEffect(() => {
+    saveLocalPages(pages, activePageId);
+  }, [pages, activePageId]);
+
+  // Reset scroll position when switching pages (both textarea and gutter)
+  useEffect(() => {
+    if (inputRef.current) inputRef.current.scrollTop = 0;
+    if (gutterInnerRef.current) gutterInnerRef.current.style.transform = 'translateY(0px)';
+  }, [activePageId]);
+
 
   // Workspace dropdown: close on outside click / Escape / logout
   useEffect(() => {
@@ -397,7 +476,7 @@ export default function App() {
 
   const handleInput = (e: React.FormEvent<HTMLTextAreaElement>) => {
     const target = e.currentTarget;
-    setText(target.value);
+    updateActiveContent(target.value);
 
     // Plain mode: skip combo counting, particles, shake and caret tracking
     if (!config.effectsEnabled) return;
@@ -631,7 +710,17 @@ export default function App() {
 
       if (response.ok) {
         const data = await response.json();
-        setText(data.content);
+        // Undo restores the previous server version: a pages envelope replaces
+        // the collection, legacy plain text lands in the active page
+        const restoredPages = parsePagesEnvelope(data.content);
+        if (restoredPages) {
+          setPages(restoredPages);
+          setActivePageId((prev) =>
+            restoredPages.some((p) => p.id === prev) ? prev : restoredPages[0].id
+          );
+        } else {
+          updateActiveContent(data.content);
+        }
         setUndoStatus('success');
         setTimeout(() => setUndoStatus('idle'), 2000);
         // Trigger manual sync to update client version
@@ -772,9 +861,9 @@ export default function App() {
   })();
 
   const editorWrapperClass = (() => {
-    // h-full on mobile: fill remaining viewport so bottom spacing matches the top
-    const baseClass = 'w-full h-full sm:max-w-[calc(100vw-160px)] sm:h-[calc(100vh-120px)] relative z-20';
-    return baseClass;
+    // h-full: fill <main> (flex-1 min-h-0), which shrinks to make room for the
+    // header and the bottom page rail
+    return 'w-full h-full sm:max-w-[calc(100vw-160px)] relative z-20';
   })();
 
   // min-h-0: without it a flex item refuses to shrink below its content, so long
@@ -1152,6 +1241,20 @@ export default function App() {
           </div>
         </div>
       </main>
+
+      {/* Bottom page rail — Google-Docs-style multi-page switcher */}
+      {activePage && (
+        <PageRail
+          pages={pages}
+          activePageId={activePage.id}
+          themeMode={themeMode}
+          canAdd={pages.length < MAX_PAGES}
+          onSelect={setActivePageId}
+          onAdd={handleAddPage}
+          onRename={handleRenamePage}
+          onDelete={handleDeletePage}
+        />
+      )}
 
       {/* Configuration Sidebar */}
       <div className={configSidebarClass}>
