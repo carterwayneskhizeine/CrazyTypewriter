@@ -1168,16 +1168,6 @@ export default function App() {
 
           {/* Editor Box */}
           <div className={asciiBoxClass}>
-            {/* Corner ASCII - Terminal only */}
-            {isTerminal && (
-              <>
-                <div className="absolute -top-3 -left-3 text-terminal text-2xl font-terminal">+</div>
-                <div className="absolute -top-3 -right-3 text-terminal text-2xl font-terminal">+</div>
-                <div className="absolute -bottom-3 -left-3 text-terminal text-2xl font-terminal">+</div>
-                <div className="absolute -bottom-3 -right-3 text-terminal text-2xl font-terminal">+</div>
-              </>
-            )}
-
             {/* Line-number gutter: numbers only on lines that contain text */}
             {viewMode === 'edit' && (
               <div
