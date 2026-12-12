@@ -4,6 +4,27 @@ import { getDocument, updateDocument, deleteDocument as deleteDoc, undoDocument 
 
 const router = Router();
 
+// Same-app request guard for state-changing endpoints. Browsers attach Origin
+// to every POST, and HTML forms cannot send an application/json body, so these
+// backstops block cross-site form-POST CSRF on top of the session cookie's
+// SameSite=Lax default. Non-browser clients (no Origin header) stay allowed.
+const allowedOrigins = (process.env.CORS_ORIGIN || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+function sameAppRequestError(req: Request): string | null {
+  const origin = req.headers.origin;
+  if (origin && allowedOrigins.length && !allowedOrigins.includes(origin)) {
+    return 'Origin not allowed';
+  }
+  const contentType = (req.headers['content-type'] || '').toLowerCase();
+  if (!contentType.includes('application/json')) {
+    return 'Content-Type must be application/json';
+  }
+  return null;
+}
+
 // Get user's document
 router.get('/', validateSession, (req: Request, res: Response) => {
   try {
@@ -79,6 +100,13 @@ router.delete('/', validateSession, (req: Request, res: Response) => {
 // Undo to previous version
 router.post('/undo', validateSession, (req: Request, res: Response) => {
   try {
+    const guard = sameAppRequestError(req);
+    if (guard === 'Origin not allowed') {
+      return res.status(403).json({ error: guard });
+    }
+    if (guard) {
+      return res.status(415).json({ error: guard });
+    }
     const user = req.user!;
     const result = undoDocument(user.id, user.username);
 

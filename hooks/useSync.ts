@@ -95,11 +95,9 @@ export function useSync({
       reconnection: true,
       reconnectionAttempts: Infinity,
       reconnectionDelay: 1000,
-      withCredentials: true,
-      auth: {
-        userId: parseInt(user.id, 10) || 1,
-        username: user.email
-      }
+      withCredentials: true
+      // No client-supplied identity in the handshake: the server derives the
+      // user strictly from the verified session cookie.
     });
 
     socket.on('connect', () => {

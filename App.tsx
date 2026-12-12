@@ -3,6 +3,7 @@ import { Settings, Zap, Flame, Crown, RefreshCcw, X, Eye, Edit, Copy, Check, Mon
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
+import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import rehypeHighlight from 'rehype-highlight';
 import { MermaidDiagram } from './components/MermaidDiagram';
 import { PageRail } from './components/PageRail';
@@ -20,6 +21,19 @@ import {
 import { PowerConfig, Particle, PowerLevel, User, SyncStatus, EditorPage, ThemeMode } from './types';
 import { useSync } from './hooks/useSync';
 import { useWorkspaces } from './hooks/useWorkspaces';
+
+// Sanitizer for the markdown preview: rehype-raw parses typed/pasted HTML
+// into real elements, so everything must pass this schema before rendering
+// (script/iframe/srcdoc/event handlers/styles are dropped; code-fence
+// language-* classes survive for mermaid detection + rehype-highlight, which
+// runs AFTER sanitize so its own hljs-* classes are never stripped).
+const markdownSanitizeSchema = {
+  ...defaultSchema,
+  attributes: {
+    ...defaultSchema.attributes,
+    code: [['className', /^language-./, 'math-inline', 'math-display']],
+  },
+};
 
 // Default Configurations
 const DEFAULT_CONFIG: PowerConfig = {
@@ -702,9 +716,8 @@ export default function App() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-user-id': user.id,
-          'x-username': user.email,
         },
+        body: '{}',
         credentials: 'include',
       });
 
@@ -1209,7 +1222,7 @@ export default function App() {
               {viewMode === 'preview' && (
                 <ReactMarkdown
                   remarkPlugins={[remarkGfm]}
-                  rehypePlugins={[rehypeRaw, rehypeHighlight]}
+                  rehypePlugins={[rehypeRaw, [rehypeSanitize, markdownSanitizeSchema], rehypeHighlight]}
                   components={{
                     pre: ({ children }) => {
                       const mermaidCode = extractMermaidCode(children);

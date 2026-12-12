@@ -14,9 +14,12 @@ const allowedOrigins = (process.env.CORS_ORIGIN || '')
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean);
+// CORS_ORIGIN may be a comma-separated allowlist. Fail closed: with no
+// allowlist we disable CORS entirely (same-origin requests need no CORS
+// headers) instead of allowing every origin alongside credentials.
 const io = new SocketIOServer(httpServer, {
   cors: {
-    origin: allowedOrigins.length ? allowedOrigins : '*',
+    origin: allowedOrigins.length ? allowedOrigins : false,
     methods: ['GET', 'POST'],
     credentials: true
   },
@@ -25,7 +28,7 @@ const io = new SocketIOServer(httpServer, {
 
 // Middleware
 app.use(cors({
-  origin: allowedOrigins.length ? allowedOrigins : '*',
+  origin: allowedOrigins.length ? allowedOrigins : false,
   credentials: true
 }));
 app.use(express.json());
@@ -60,7 +63,7 @@ async function startServer() {
     httpServer.listen(PORT, () => {
       console.log(`Sync server running on port ${PORT}`);
       console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
-      console.log(`CORS origin: ${process.env.CORS_ORIGIN || '*'}`);
+      console.log(`CORS origin: ${process.env.CORS_ORIGIN || '(CORS disabled — same-origin only)'}`);
     });
   } catch (error) {
     console.error('Failed to start server:', error);

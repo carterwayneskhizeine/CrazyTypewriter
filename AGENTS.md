@@ -162,6 +162,18 @@ Colors differ per theme (electronic blue/blue/neon), Modern theme has expanded n
 
 ## Important Development Notes
 
+### Subagent Concurrency Limit (hard rule)
+- **Due to token plan rate limiting, dispatch at most 4 subagents at a time** (≤ 4 concurrently alive Agent tasks)
+- More than 4 tasks must run serially in batches: wait for the previous batch to complete before dispatching the next one
+
+### Security Hardening
+- **nginx upstream TLS verification** (`nginx/default.conf`): all three external proxy locations (`/api/auth/`, `/api/messages`, `/api/workspaces`) set `proxy_ssl_verify on` + system CA bundle + `proxy_ssl_verify_depth 2`. Requires `POST_HOST` to be `https://` and a publicly trusted upstream certificate — upstream is `https://whitenote.goldierill.com` (migrated from `whitenote.goldie-rill.top`). With an `http://` POST_HOST (local dev tunnel) the directives are inert.
+- **CORS fail-closed** (`sync-server/src/server.ts`): an unset/empty `CORS_ORIGIN` disables CORS entirely (same-origin needs no CORS headers) instead of falling back to `*` with `credentials: true`.
+- **Undo CSRF backstops** (`sync-server/src/routes/documents.ts`): `POST /api/sync/documents/undo` requires the request `Origin` to be in the `CORS_ORIGIN` allowlist (browsers always send Origin on POST) and a `Content-Type: application/json` body (HTML forms can't send JSON). The client sends `body: '{}'` accordingly.
+- **No client-asserted identity anywhere**: the socket handshake sends no `auth` payload (`hooks/useSync.ts`), the undo call sends no `x-user-id`/`x-username` (`App.tsx`), and nginx blanks those legacy headers (`proxy_set_header x-user-id ""`). Identity is derived solely from the verified session cookie (`sync-server/src/middleware/authMiddleware.ts`).
+- **Markdown preview sanitization** (`App.tsx`): plugin order is `rehypeRaw → rehypeSanitize (extended GitHub schema) → rehypeHighlight`. Raw HTML in markdown is sanitized (script/iframe/srcdoc/on*-handlers dropped); `language-*` classes on code fences survive (mermaid detection + highlight still work — highlight runs after sanitize so its hljs classes are never stripped).
+- **No build-time API keys**: `vite.config.ts` has no `define` block — API keys must never be inlined into the public bundle.
+
 ### Performance
 - Particles MUST use `particlesRef.current` - never `useState` (causes input lag)
 - `utils/caret.ts` DOM read/write is expensive - keep efficient
@@ -216,7 +228,7 @@ Colors differ per theme (electronic blue/blue/neon), Modern theme has expanded n
 - Session fetch after login: Show error but keep user in logging-in state
 
 **API Endpoints:**
-All proxied through nginx to `https://whitenote.goldie-rill.top`:
+All proxied through nginx to `https://whitenote.goldierill.com`:
 
 - `GET /api/auth/csrf` - Get CSRF token for login
 - `POST /api/auth/callback/credentials` - Submit login credentials
