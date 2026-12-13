@@ -209,12 +209,19 @@
 
       /* ===================== Mesh Theme (Paper Shaders MeshGradient) =====================
          Quiet dark theme: the animated WebGL gradient lives in a fixed z-0 layer
-         (components/MeshBackground.tsx); panels here are translucent dark + blur so
-         the gradient shows through. Text: ice blue #9fd8ff. No CRT effects. */
+         (components/MeshBackground.tsx) and is the background everywhere — main
+         surfaces (editor box, header, page rail) are transparent. ALL main-UI
+         text (header title/counters/username, page rail, editor, icons) follows
+         the user-set text color via inheritance from the container's inline
+         `color` (meshTextColor, ice blue #9fd8ff by default); dim variants use
+         opacity instead of separate colors. Only solid panels are excluded
+         (config sidebar = .mesh-sidebar, workspace dropdown, login modal). No
+         CRT effects. */
 
-      /* Quiet button: no border-image glow, subtle hover */
+      /* Quiet button: no border-image glow, subtle hover. Color inherits so the
+         user-set meshTextColor reaches header/rail buttons too */
       .mesh-btn {
-        color: #9fd8ff;
+        color: inherit;
         border: 1px solid transparent;
         border-radius: 6px;
         transition: all 0.15s ease;
@@ -222,16 +229,14 @@
 
       .mesh-btn:hover {
         background: rgba(42, 93, 133, 0.35);
-        color: #dff3ff;
       }
 
-      /* Editor box: translucent dark panel over the gradient. No backdrop-filter
-         here either — the textarea inside is a touch-scroll surface (same bug
-         as the page rail), so we just raise the fill opacity instead */
+      /* Editor box: outline only — the animated gradient is the background
+         (owner request: no static fill layer). No backdrop-filter either —
+         the textarea inside is a touch-scroll surface and blur breaks it */
       .mesh-box {
         border: 1px solid rgba(42, 93, 133, 0.6);
         border-radius: 12px;
-        background: rgba(4, 14, 28, 0.78);
       }
 
       /* Pure-CSS fallback when WebGL2 is unavailable (MeshBackground catches
@@ -333,8 +338,18 @@
       }
 
       /* Hand-written utility classes: dynamically rendered dropdown rows must
-         not depend on Tailwind CDN runtime generation (bg-terminal-green trap) */
+         not depend on Tailwind CDN runtime generation (bg-terminal-green trap).
+         The workspace dropdown is a solid panel, so it keeps a fixed color and
+         does NOT follow the user-set text color (same exclusion as the config
+         sidebar, whose .mesh-sidebar anchor below re-pins the inherited color) */
       .mesh-text {
+        color: #9fd8ff;
+      }
+
+      /* Config sidebar anchor: the container carries the user-set text color;
+         the sidebar re-pins to a fixed readable color so a dark/bright pick
+         can't make its controls unreadable on the solid panel */
+      .mesh-sidebar {
         color: #9fd8ff;
       }
 
@@ -356,13 +371,15 @@
         overflow-y: auto;
       }
 
+      /* Headings inherit the editor text color (meshTextColor) so the sidebar
+         setting applies to preview mode too; hierarchy comes from size/weight */
       .mesh-markdown-preview h1 {
         font-size: 1.5em;
         font-weight: 600;
         margin: 0.5em 0;
         padding-bottom: 0.3em;
         border-bottom: 1px solid rgba(42, 93, 133, 0.7);
-        color: #dff3ff;
+        color: inherit;
       }
 
       .mesh-markdown-preview h2 {
@@ -371,14 +388,14 @@
         margin: 0.5em 0;
         padding-bottom: 0.2em;
         border-bottom: 1px dashed rgba(42, 93, 133, 0.7);
-        color: #9fd8ff;
+        color: inherit;
       }
 
       .mesh-markdown-preview h3 {
         font-size: 1.1em;
         font-weight: 600;
         margin: 0.5em 0;
-        color: #9fd8ff;
+        color: inherit;
       }
 
       .mesh-markdown-preview p {
@@ -427,7 +444,8 @@
       .mesh-markdown-preview blockquote {
         border-left: 3px solid #2a5d85;
         padding-left: 1em;
-        color: #8fb8d4;
+        color: inherit;
+        opacity: 0.8;
         margin: 0.5em 0;
       }
 

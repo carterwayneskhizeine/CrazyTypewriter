@@ -20,7 +20,7 @@ Gamified text editor with particle effects, screen shake, and combo tracking. Bu
 - **Multi-Device Sync**: Real-time sync via WebSocket (requires login)
 - **Line-Number Gutter**: left gutter in edit mode; numbers only on non-empty lines, wrap-aware (hidden mirror div measures per-logical-line height), scroll-synced with the textarea
 - **Effects Toggle**: settings panel "Power Mode / Plain Mode" switch (`config.effectsEnabled`, persisted in localStorage `powerConfig`) disables shake/combo/particles/HUD for a plain editing experience
-- **Mesh Color Settings**: settings panel "COLORS" section (mesh theme only): four `<input type="color">` pickers (1 = base background, 2–4 = moving gradient spots) + a Reset button; edits apply imperatively via `setUniforms` and persist in localStorage `powerConfig.meshColors`; loaded values are sanitized (`sanitizeMeshColors` in `App.tsx` — only a 4-length `#rrggbb` array is accepted, anything else falls back to defaults)
+- **Mesh Color Settings**: settings panel "COLORS" section (mesh theme only): four `<input type="color">` pickers (1 = base background, 2–4 = moving gradient spots) + a "TEXT" picker (editor text color) + a Reset button; palette edits apply imperatively via `setUniforms`, all values persist in localStorage `powerConfig.meshColors` / `powerConfig.meshTextColor`; loaded values are sanitized (`sanitizeMeshColors` / `sanitizeHexColor` in `App.tsx` — malformed values fall back to defaults)
 - Responsive Design
 
 ## Tech Stack
@@ -128,7 +128,7 @@ Google-Docs-mobile-style bottom page rail: edit several pages in one session and
 
 ## Theme System
 Four themes in cyclic rotation: Mesh → Terminal → VS Code → Modern → Mesh
-- **Mesh (default):** Animated WebGL MeshGradient background (Paper Shaders) that reacts to typing; translucent dark panels, ice-blue text, no CRT effects
+- **Mesh (default):** Animated WebGL MeshGradient background (Paper Shaders) that reacts to typing; main surfaces are transparent so the gradient shows straight through, all main-UI text color user-settable (default ice blue), no CRT effects
 - **Terminal:** Electronic blue (#00BFFF) monochrome, CRT effects, block cursor
 - **VS Code:** Dark theme, clean flat design, thin cursor
 - **Modern:** White background, neon pink/cyan/yellow accents, random particle colors
@@ -141,6 +141,8 @@ Four themes in cyclic rotation: Mesh → Terminal → VS Code → Modern → Mes
 - `prefers-reduced-motion: reduce` → shader mounted with `speed 0` + fixed frame (no rAF loop, no typing reaction)
 - ShaderMount pauses itself when the tab is hidden or the layer leaves the viewport (library behavior)
 - Mesh UI surfaces use hand-written classes in `index.html` (`.mesh-btn`, `.mesh-box`, `.mesh-range`, `.mesh-scrollbar`, `.mesh-panel`, `.mesh-item-*`, `.mesh-markdown-preview`, `.login-*-mesh`) — same rule as `bg-terminal-green`: dynamically rendered rows must not rely on Tailwind CDN runtime generation
+- **Transparent main surfaces:** editor box (`.mesh-box` = outline only), header, page rail, and rail cards have **no fill** — the animated gradient is the background everywhere (owner request). Only overlays that must stay readable over arbitrary content keep a fill (config sidebar, workspace dropdown `.mesh-panel`, login modal). Markdown preview headings/blockquote inherit the text color (`color: inherit`)
+- **UI text color** (`meshTextColor`, hex, default `#9fd8ff`): fifth picker labeled "TEXT" in the COLORS section; applies to **all main-UI text** — header (POWER title, MAX STREAK, username, all tool icons), page rail (cards, rename input, chevron/add/action buttons), editor + preview, line-number gutter. Mechanism: the app container carries the color as an inline style and every mesh surface inherits (no Tailwind text-color classes; `.mesh-btn` is `color: inherit`); dim variants use `opacity-*` instead of separate colors, so the whole chrome follows one setting. Persisted in localStorage `powerConfig.meshTextColor`, sanitized on load (`sanitizeHexColor` in `App.tsx` — single `#rrggbb` or fallback). Reset colors restores palette + text color together. Excluded (solid panels keep fixed colors): config sidebar (`.mesh-sidebar` re-pins the inherited color to `#9fd8ff`), workspace dropdown, login modal, and the level-reactive combo HUD (follows `MESH_LEVEL_COLORS` like the particles)
 - **No `backdrop-filter` on touch-scrollable surfaces** (header toolbar, page rail + cards, editor box): blurred layers break touch dragging (reproduced: same CDP touch drag scrolled the terminal rail but not the blurred mesh rail). These surfaces rely on the plain `overflow-x: auto` pattern shared by all themes (`.header-tools` / `.page-rail` in `index.html`). Blur stays only on static overlays without scrollable content (config sidebar, login modal)
 
 **Implementation (all themes):**

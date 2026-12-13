@@ -22,6 +22,8 @@ export interface PowerConfig {
   effectsEnabled: boolean;
   /** Mesh theme gradient palette (4 hex colors), persisted in localStorage */
   meshColors: string[];
+  /** Mesh theme editor text color (hex), persisted in localStorage */
+  meshTextColor: string;
 }
 
 export enum PowerLevel {

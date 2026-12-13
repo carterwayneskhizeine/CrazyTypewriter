@@ -94,7 +94,8 @@ export const PageRail: React.FC<PageRailProps> = ({
 
   const toggleBtnClass = `flex h-7 w-14 shrink-0 items-center justify-center cursor-pointer transition-all duration-150 ${
     isMesh
-      ? 'rounded text-[#5e88a8] hover:bg-[#2a5d85]/25 hover:text-[#9fd8ff]'
+      // Mesh: no text color — inherits the user-set meshTextColor; dim via opacity
+      ? 'rounded opacity-70 hover:bg-[#2a5d85]/25 hover:opacity-100'
       : isTerminal
       ? 'text-terminal hover:bg-terminal-green'
       : isVSCode
@@ -104,8 +105,9 @@ export const PageRail: React.FC<PageRailProps> = ({
 
   const railClass = (() => {
     // No backdrop-filter here: blurred layers inside a touch-scrollable surface
-    // break touch dragging (reproduced; the other themes never had it)
-    if (isMesh) return 'relative z-10 flex items-center gap-2 px-2 border-t border-[#1e4d6e] bg-[#04101f]/90 shrink-0';
+    // break touch dragging (reproduced; the other themes never had it).
+    // Mesh: no fill either — the animated gradient shows straight through
+    if (isMesh) return 'relative z-10 flex items-center gap-2 px-2 border-t border-[#1e4d6e] shrink-0';
     if (isTerminal) return 'relative z-10 flex items-center gap-2 px-2 border-t-2 border-terminal bg-terminal-black shrink-0';
     if (isVSCode) return 'relative z-10 flex items-center gap-2 px-2 border-t border-[#3c3c3c] bg-[#252526] shrink-0';
     return 'relative z-10 flex items-center gap-2 px-2 border-t border-[#ffd700] bg-[#fffde7] shrink-0';
@@ -122,12 +124,14 @@ export const PageRail: React.FC<PageRailProps> = ({
 
   const getCardClass = (active: boolean) => {
     if (isMesh) {
-      // Translucent dark cards over the gradient — no backdrop-filter (it sits
-      // inside the touch-scrollable rail and breaks touch dragging)
+      // Outline-only cards over the gradient — no fill, no text color (both
+      // inherit: gradient stays the background, text follows meshTextColor).
+      // No backdrop-filter (it sits inside the touch-scrollable rail and
+      // breaks touch dragging)
       return `${cardBaseClass} rounded-md border ${
         active
-          ? 'border-[#3d8fc4] bg-[#0f2f4d] text-[#dff3ff]'
-          : 'border-[#1e4d6e] bg-[#04101f]/80 text-[#9fd8ff] hover:border-[#3d8fc4]'
+          ? 'border-[#3d8fc4] bg-[#3d8fc4]/20'
+          : 'border-[#1e4d6e] hover:border-[#3d8fc4]'
       }`;
     }
     if (isTerminal) {
@@ -155,11 +159,12 @@ export const PageRail: React.FC<PageRailProps> = ({
     }`;
   };
 
-  // Action buttons sit on the ACTIVE card only: bright bg in every theme, so
-  // they are dark-on-bright (terminal) / white-on-blue (vscode) / dark-on-gold (modern)
+  // Action buttons sit on the ACTIVE card only: solid bright bg in the other
+  // themes (dark-on-bright / white-on-blue / dark-on-gold); mesh inherits the
+  // user-set text color over the translucent active-card tint
   const actionBtnClass = `flex h-6 w-6 shrink-0 items-center justify-center rounded transition-all ${
     isMesh
-      ? 'text-[#c2e9ff]/80 hover:bg-[#2a5d85]/40 hover:text-[#e8f6ff]'
+      ? 'opacity-80 hover:bg-[#2a5d85]/40 hover:opacity-100'
       : isTerminal
       ? 'text-[#001122] opacity-70 hover:opacity-100'
       : isVSCode
@@ -168,7 +173,8 @@ export const PageRail: React.FC<PageRailProps> = ({
   }`;
 
   const renameInputClass = (() => {
-    if (isMesh) return 'min-w-0 flex-1 bg-transparent font-mono text-xs text-[#dff3ff] focus:outline-none placeholder:text-[#dff3ff]/40';
+    // Mesh: inherits meshTextColor; placeholder dims via opacity
+    if (isMesh) return 'min-w-0 flex-1 bg-transparent font-mono text-xs focus:outline-none placeholder:opacity-40';
     if (isTerminal) return 'min-w-0 flex-1 bg-transparent font-terminal text-xs text-[#001122] focus:outline-none placeholder:text-[#001122]/40';
     if (isVSCode) return 'min-w-0 flex-1 bg-transparent font-mono text-xs text-white focus:outline-none placeholder:text-white/40';
     return 'min-w-0 flex-1 bg-transparent font-sans text-xs text-[#1a1a1a] focus:outline-none placeholder:text-[#1a1a1a]/40';
@@ -176,7 +182,7 @@ export const PageRail: React.FC<PageRailProps> = ({
 
   const addBtnClass = `flex h-10 w-11 shrink-0 items-center justify-center transition-all duration-150 ${
     isMesh
-      ? 'rounded text-[#5e88a8] hover:bg-[#2a5d85]/25 hover:text-[#9fd8ff]'
+      ? 'rounded opacity-70 hover:bg-[#2a5d85]/25 hover:opacity-100'
       : isTerminal
       ? 'text-terminal hover:bg-terminal-green'
       : isVSCode
