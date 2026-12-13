@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
-import { Settings, Zap, Flame, Crown, RefreshCcw, X, Eye, Edit, Copy, Check, Monitor, Terminal, Send, CheckCircle2, AlertCircle, Github, Sun, Lock, Undo, FolderKanban, ChevronDown } from 'lucide-react';
+import { Settings, Zap, Flame, Crown, RefreshCcw, X, Eye, Edit, Copy, Check, Monitor, Terminal, Send, CheckCircle2, AlertCircle, Github, Sun, Lock, Undo, FolderKanban, ChevronDown, Sparkles } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
@@ -19,6 +19,7 @@ import {
   serializePages,
 } from './utils/pages';
 import { PowerConfig, Particle, PowerLevel, User, SyncStatus, EditorPage, ThemeMode } from './types';
+import { MeshBackground, MESH_DEFAULT_COLORS } from './components/MeshBackground';
 import { useSync } from './hooks/useSync';
 import { useWorkspaces } from './hooks/useWorkspaces';
 
@@ -46,7 +47,15 @@ const DEFAULT_CONFIG: PowerConfig = {
   spawnHeightOffset: 5,
   fontSize: 16,
   effectsEnabled: true,
+  meshColors: [...MESH_DEFAULT_COLORS],
 };
+
+// localStorage is untrusted input: only accept an array of four #rrggbb
+// strings, anything else falls back to the default palette
+const sanitizeMeshColors = (v: unknown): string[] =>
+  Array.isArray(v) && v.length === 4 && v.every((c) => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c))
+    ? (v as string[]).map((c) => c.toUpperCase())
+    : [...MESH_DEFAULT_COLORS];
 
 // Colors for different levels - Terminal Electronic Blue CRT Theme
 const TERMINAL_LEVEL_COLORS = {
@@ -54,6 +63,14 @@ const TERMINAL_LEVEL_COLORS = {
   [PowerLevel.Power]: ['#00bfff', '#4fc8ff', '#7fdbff', '#bae8ff'], // Blue gradient
   [PowerLevel.SuperPower]: ['#7fdbff', '#9fe4ff', '#bae8ff', '#d6f4ff'], // Bright blue
   [PowerLevel.ManyPower]: ['#00bfff', '#7fdbff', '#bae8ff', '#d6f4ff', '#ffffff'], // Intense blue/white
+};
+
+// Colors for different levels - Mesh (Paper Shaders MeshGradient) Theme
+const MESH_LEVEL_COLORS = {
+  [PowerLevel.None]: ['#3d8fc4', '#5e88a8'], // Dim ice blue
+  [PowerLevel.Power]: ['#5ec8ff', '#8fd8ff', '#3d7fff', '#8f7dff'], // Ice blue/violet
+  [PowerLevel.SuperPower]: ['#8fd8ff', '#a3e4ff', '#c2e9ff', '#d6f4ff'], // Bright ice
+  [PowerLevel.ManyPower]: ['#5ec8ff', '#a3e4ff', '#d6f4ff', '#ffffff'], // Intense ice/white
 };
 
 // Colors for different levels - VS Code Blue Theme
@@ -76,6 +93,7 @@ const MODERN_LEVEL_COLORS = {
 const MODERN_NEON_COLORS = ['#ffd700', '#ffea00', '#fff700', '#ffcc00', '#ffffff'];
 
 const getLevelColors = (theme: ThemeMode, level: PowerLevel): string[] => {
+  if (theme === 'mesh') return MESH_LEVEL_COLORS[level];
   if (theme === 'terminal') return TERMINAL_LEVEL_COLORS[level];
   if (theme === 'vscode') return VSCODE_LEVEL_COLORS[level];
   return MODERN_LEVEL_COLORS[level];
@@ -124,7 +142,11 @@ export default function App() {
     // Persisted config (font size, effects toggle, ...), merged over defaults
     try {
       const stored = localStorage.getItem('powerConfig');
-      if (stored) return { ...DEFAULT_CONFIG, ...JSON.parse(stored) };
+      if (stored) {
+        const merged = { ...DEFAULT_CONFIG, ...JSON.parse(stored) };
+        merged.meshColors = sanitizeMeshColors(merged.meshColors);
+        return merged;
+      }
     } catch { /* corrupted storage - fall back to defaults */ }
     return DEFAULT_CONFIG;
   });
@@ -139,7 +161,7 @@ export default function App() {
   const [hudSide, setHudSide] = useState<'left' | 'right'>('right');
   const [viewMode, setViewMode] = useState<ViewMode>('edit');
   const [copied, setCopied] = useState(false);
-  const [themeMode, setThemeMode] = useState<ThemeMode>('terminal');
+  const [themeMode, setThemeMode] = useState<ThemeMode>('mesh');
   const [sendStatus, setSendStatus] = useState<'idle' | 'sending' | 'success' | 'error'>('idle');
   const [sendUpdateKey, setSendUpdateKey] = useState(0); // Force re-render on mobile
   const [undoStatus, setUndoStatus] = useState<'idle' | 'undoing' | 'success' | 'error'>('idle');
@@ -305,6 +327,9 @@ export default function App() {
   // Refs for engine
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const particlesRef = useRef<Particle[]>([]);
+  // Keystroke energy (0..1) feeding the mesh background shader. A plain ref:
+  // handleInput must stay light and never re-render (same rule as particles)
+  const typingEnergyRef = useRef(0);
   const lastTimeRef = useRef<number>(0);
   const comboTimeoutRef = useRef<number | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -491,6 +516,10 @@ export default function App() {
   const handleInput = (e: React.FormEvent<HTMLTextAreaElement>) => {
     const target = e.currentTarget;
     updateActiveContent(target.value);
+
+    // Feed the mesh background shader (kept before the effects gate so the
+    // background breathes with typing even in Plain Mode)
+    typingEnergyRef.current = Math.min(1, typingEnergyRef.current + 0.12);
 
     // Plain mode: skip combo counting, particles, shake and caret tracking
     if (!config.effectsEnabled) return;
@@ -772,6 +801,14 @@ export default function App() {
   };
 
   const getLevelColorClass = () => {
+    if (isMesh) {
+      switch (currentLevel) {
+        case PowerLevel.ManyPower: return 'text-[#d6f4ff]';
+        case PowerLevel.SuperPower: return 'text-[#d6f4ff]';
+        case PowerLevel.Power: return 'text-[#8fd4ff]';
+        default: return 'text-[#9fd8ff]';
+      }
+    }
     if (isTerminal) {
       switch (currentLevel) {
         case PowerLevel.ManyPower: return 'crt-glow text-[#d6f4ff]';
@@ -799,37 +836,44 @@ export default function App() {
 
   // Theme-based color helpers
   const getPrimaryColor = () => {
+    if (themeMode === 'mesh') return '#9fd8ff'; // Ice blue primary
     if (themeMode === 'terminal') return '#00bfff'; // Electronic blue primary
     if (themeMode === 'vscode') return '#d4d4d4';
     return '#1a1a1a'; // Modern - dark gray-black
   };
   const getSecondaryColor = () => {
+    if (themeMode === 'mesh') return '#5e88a8'; // Dim ice blue
     if (themeMode === 'terminal') return '#0087b3'; // Deep blue secondary
     if (themeMode === 'vscode') return '#858585';
     return '#666666'; // Modern - medium gray
   };
   const getAccentColor = () => {
+    if (themeMode === 'mesh') return '#c2e9ff'; // Pale ice accent
     if (themeMode === 'terminal') return '#7fdbff'; // Light blue accent (right side)
     if (themeMode === 'vscode') return '#007acc';
     return '#ffd700'; // Modern - gold/yellow
   };
   const getBgColor = () => {
+    if (themeMode === 'mesh') return '#030812'; // Near-black blue (shader base)
     if (themeMode === 'terminal') return '#001122'; // Deep blue-black background
     if (themeMode === 'vscode') return '#1e1e1e';
     return '#fffde7'; // Modern - pale yellow
   };
   const getBorderColor = () => {
+    if (themeMode === 'mesh') return '#2a5d85'; // Steel blue border
     if (themeMode === 'terminal') return '#00bfff'; // Blue border (left side)
     if (themeMode === 'vscode') return '#3c3c3c';
     return '#e0e0e0'; // Modern - light gray border
   };
   const getHeaderBgColor = () => {
+    if (themeMode === 'mesh') return '#071427'; // Translucent-dark header
     if (themeMode === 'terminal') return '#001122'; // Deep blue-black header
     if (themeMode === 'vscode') return '#252526';
     return '#fafafa'; // Modern - off-white header
   };
 
   // Theme-based class helpers
+  const isMesh = themeMode === 'mesh';
   const isTerminal = themeMode === 'terminal';
   const isVSCode = themeMode === 'vscode';
   const isModern = themeMode === 'modern';
@@ -837,6 +881,7 @@ export default function App() {
   const bodyContainerClass = (() => {
     // h-[100dvh]: definite height so the editor's h-full resolves on mobile,
     // and dvh adapts when the soft keyboard opens
+    if (isMesh) return 'h-[100dvh] bg-[#030812] overflow-hidden flex flex-col';
     if (isTerminal) return 'h-[100dvh] bg-terminal overflow-hidden flex flex-col crt-scanlines';
     if (isVSCode) return 'h-[100dvh] bg-[#1e1e1e] overflow-hidden flex flex-col';
     return 'h-[100dvh] bg-[#fffde7] overflow-hidden flex flex-col modern-pattern';
@@ -844,30 +889,37 @@ export default function App() {
 
   const curvatureFlickerClass = isTerminal ? 'crt-curvature crt-flicker' : '';
   const headerClass = (() => {
+    // No backdrop-filter: .header-tools (touch-scrollable) lives inside the header,
+    // and blurred layers break touch swiping
+    if (isMesh) return 'relative z-10 flex px-3 py-2 justify-between items-center border-b border-[#1e4d6e] bg-[#04101f]/90';
     if (isTerminal) return 'relative z-10 flex p-2 justify-between items-center border-b-2 border-terminal bg-terminal-black';
     if (isVSCode) return 'relative z-10 flex px-3 py-2 justify-between items-center border-b border-[#3c3c3c] bg-[#252526]';
     return 'relative z-10 flex px-4 py-3 justify-between items-center border-b border-[#ffd700] bg-[#fffde7] shadow-sm';
   })();
 
   const themeBtnClass = (() => {
+    if (isMesh) return 'mesh-btn p-1.5';
     if (isTerminal) return 'terminal-btn p-1';
     if (isVSCode) return 'vscode-btn p-1.5';
     return 'modern-btn p-2';
   })();
 
   const asciiBoxClass = (() => {
+    if (isMesh) return 'relative w-full h-full mesh-box';
     if (isTerminal) return 'relative w-full h-full ascii-box bg-terminal-black';
     if (isVSCode) return 'relative w-full h-full vscode-box bg-[#1e1e1e]';
     return 'relative w-full h-full modern-box bg-[#fffde7]';
   })();
 
   const textareaClass = (() => {
+    if (isMesh) return 'block-cursor mesh-scrollbar w-full h-full bg-transparent border-0 p-8 font-mono text-[#9fd8ff] focus:outline-none resize-none leading-relaxed selection:bg-[#1c4a6e] selection:text-[#e8f6ff] rounded-md';
     if (isTerminal) return 'block-cursor terminal-scrollbar w-full h-full bg-transparent border-0 p-8 font-terminal text-terminal focus:outline-none resize-none leading-relaxed selection:bg-terminal selection:text-[#d6f4ff]';
     if (isVSCode) return 'vscode-cursor vscode-scrollbar w-full h-full bg-transparent border-0 p-8 font-mono text-[#d4d4d4] focus:outline-none resize-none leading-relaxed selection:bg-[#007acc] selection:text-white rounded-md';
     return 'modern-cursor modern-scrollbar w-full h-full bg-transparent border-0 p-8 font-sans text-[#1a1a1a] focus:outline-none resize-none leading-relaxed selection:bg-[#ffd700] selection:text-black rounded-lg';
   })();
 
   const previewClass = (() => {
+    if (isMesh) return 'mesh-scrollbar w-full h-full bg-transparent border-0 p-8 font-mono text-[#9fd8ff] leading-relaxed mesh-markdown-preview';
     if (isTerminal) return 'terminal-scrollbar w-full h-full bg-transparent border-0 p-8 font-terminal text-terminal leading-relaxed markdown-preview';
     if (isVSCode) return 'vscode-scrollbar w-full h-full bg-transparent border-0 p-8 font-mono text-[#d4d4d4] leading-relaxed vscode-markdown-preview';
     return 'modern-scrollbar w-full h-full bg-transparent border-0 p-8 font-sans text-[#1a1a1a] leading-relaxed modern-markdown-preview';
@@ -885,12 +937,14 @@ export default function App() {
   const mainClass = `flex-1 min-h-0 flex flex-col items-center justify-start p-2 sm:px-[15px] sm:py-[15px] relative z-20 ${shakeClass}`;
 
   const configSidebarClass = (() => {
+    if (isMesh) return `fixed inset-y-0 right-0 w-80 bg-[#04101f]/95 backdrop-blur-md border-l border-[#1e4d6e] shadow-2xl transform transition-transform duration-300 z-50 ${showConfig ? 'translate-x-0' : 'translate-x-full'}`;
     if (isTerminal) return `fixed inset-y-0 right-0 w-80 bg-terminal border-l-2 border-terminal shadow-lg transform transition-transform duration-300 z-50 ${showConfig ? 'translate-x-0' : 'translate-x-full'}`;
     if (isVSCode) return `fixed inset-y-0 right-0 w-80 bg-[#252526] border-l border-[#3c3c3c] shadow-2xl transform transition-transform duration-300 z-50 ${showConfig ? 'translate-x-0' : 'translate-x-full'}`;
     return `fixed inset-y-0 right-0 w-80 bg-[#fffde7] border-l border-[#ffd700] shadow-2xl transform transition-transform duration-300 z-50 ${showConfig ? 'translate-x-0' : 'translate-x-full'}`;
   })();
 
   const rangeInputClass = (() => {
+    if (isMesh) return 'w-full mesh-range';
     if (isTerminal) return 'w-full terminal-range';
     if (isVSCode) return 'w-full vscode-range';
     return 'w-full modern-range';
@@ -901,26 +955,34 @@ export default function App() {
   // positioned panel living inside it would be clipped. Position comes from the
   // trigger button's viewport rect (see workspaceMenuPos).
   const workspaceMenuPanelClass = (() => {
+    if (isMesh) return 'fixed z-50 w-60 max-h-72 overflow-y-auto mesh-scrollbar mesh-panel border border-[#1e4d6e] rounded-md shadow-2xl';
     if (isTerminal) return 'fixed z-50 w-60 max-h-72 overflow-y-auto terminal-scrollbar bg-terminal-black border-2 border-terminal shadow-lg';
     if (isVSCode) return 'fixed z-50 w-60 max-h-72 overflow-y-auto vscode-scrollbar bg-[#252526] border border-[#3c3c3c] rounded-md shadow-2xl';
     return 'fixed z-50 w-60 max-h-72 overflow-y-auto modern-scrollbar bg-white border border-[#ffd700] rounded-lg shadow-xl';
   })();
 
   const workspaceMenuHeaderClass = (() => {
+    if (isMesh) return 'px-3 py-2 text-xs font-mono text-[#5e88a8] tracking-wider border-b border-[#173a54]';
     if (isTerminal) return 'px-3 py-2 text-xs font-terminal text-terminal-dim tracking-wider border-b border-terminal-dim';
     if (isVSCode) return 'px-3 py-2 text-xs font-mono text-[#858585] tracking-wider border-b border-[#3c3c3c]';
     return 'px-3 py-2 text-xs font-sans text-[#999999] tracking-wider border-b border-[#e0e0e0]';
   })();
 
   const getWorkspaceItemClass = (selected: boolean) => {
+    // Mesh rows use hand-written classes: dynamically rendered dropdown rows
+    // must not depend on Tailwind CDN runtime generation (same trap as
+    // bg-terminal-green)
+    if (isMesh) return `w-full flex items-center justify-between gap-2 px-3 py-2 text-sm font-mono text-left cursor-pointer truncate ${selected ? 'mesh-item-active' : 'mesh-text mesh-item-hover'}`;
     if (isTerminal) return `w-full flex items-center justify-between gap-2 px-3 py-2 text-sm font-terminal text-left cursor-pointer truncate ${selected ? 'bg-terminal-green' : 'text-terminal hover:bg-terminal-green'}`;
     if (isVSCode) return `w-full flex items-center justify-between gap-2 px-3 py-2 text-sm font-mono text-left cursor-pointer truncate ${selected ? 'bg-[#094771] text-white' : 'text-[#cccccc] hover:bg-[#2a2d2e] hover:text-white'}`;
     return `w-full flex items-center justify-between gap-2 px-3 py-2 text-sm font-sans text-left cursor-pointer truncate ${selected ? 'bg-[#fff3c4] text-[#1a1a1a] font-medium' : 'text-[#1a1a1a] hover:bg-[#fffde7]'}`;
   };
 
   return (
-    <div className={bodyContainerClass}>
+    <div className={bodyContainerClass} style={isMesh ? { backgroundColor: config.meshColors[0] } : undefined}>
       {isTerminal && <div className={curvatureFlickerClass} />}
+      {/* Mesh theme: full-viewport Paper Shaders MeshGradient, reacts to typing */}
+      {isMesh && <MeshBackground energyRef={typingEnergyRef} colors={config.meshColors} />}
       {/* Particle Canvas Overlay */}
       <canvas
         ref={canvasRef}
@@ -931,17 +993,19 @@ export default function App() {
       <header className={`${headerClass} ${showWorkspaceMenu ? '!z-40' : ''}`}>
         <div className="flex items-center gap-2 hidden sm:flex">
           <div className={`p-1 border-2 ${(() => {
+            if (isMesh) return currentLevel >= PowerLevel.ManyPower ? 'border-[#d6f4ff] animate-pulse rounded-md' : 'border-[#2a5d85] rounded-md';
             if (isTerminal) return currentLevel >= PowerLevel.ManyPower ? 'border-[#d6f4ff] animate-pulse' : 'border-terminal';
             if (isVSCode) return 'border-[#3c3c3c] rounded';
             return 'border-[#ffd700] rounded-lg';
           })()}`}>
              {currentLevel >= PowerLevel.ManyPower
-              ? <Flame className={`w-4 h-4 ${isTerminal ? 'text-[#d6f4ff] crt-glow' : isVSCode ? 'text-white' : 'text-[#ffd700]'}`} />
-              : <Zap className={`w-4 h-4 ${isTerminal ? 'text-terminal crt-glow' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700]'}`} />
+              ? <Flame className={`w-4 h-4 ${isMesh ? 'text-[#d6f4ff]' : isTerminal ? 'text-[#d6f4ff] crt-glow' : isVSCode ? 'text-white' : 'text-[#ffd700]'}`} />
+              : <Zap className={`w-4 h-4 ${isMesh ? 'text-[#9fd8ff]' : isTerminal ? 'text-terminal crt-glow' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700]'}`} />
              }
           </div>
           <div>
             <h1 className={`font-terminal text-lg tracking-tight ${(() => {
+              if (isMesh) return 'text-[#9fd8ff] font-mono';
               if (isTerminal) return 'text-terminal crt-glow';
               if (isVSCode) return 'text-[#d4d4d4] font-mono';
               return 'text-[#1a1a1a] font-sans font-bold';
@@ -956,15 +1020,15 @@ export default function App() {
         <div className="header-tools flex flex-1 min-w-0">
           <div ref={headerToolsRef} className="header-tools-row flex items-center gap-2">
             {config.effectsEnabled && (
-            <div className={`text-right hidden sm:block ${isTerminal ? 'font-terminal' : isVSCode ? 'font-mono' : 'font-sans'}`}>
-              <div className={`text-xs uppercase tracking-wider ${isTerminal ? 'text-terminal-dim' : isVSCode ? 'text-[#858585]' : 'text-[#666666]'}`}>MAX STREAK</div>
-              <div className={`text-base ${isTerminal ? 'text-terminal crt-glow' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700] font-bold'}`}>{maxCombo}</div>
+            <div className={`text-right hidden sm:block ${isMesh ? 'font-mono' : isTerminal ? 'font-terminal' : isVSCode ? 'font-mono' : 'font-sans'}`}>
+              <div className={`text-xs uppercase tracking-wider ${isMesh ? 'text-[#5e88a8]' : isTerminal ? 'text-terminal-dim' : isVSCode ? 'text-[#858585]' : 'text-[#666666]'}`}>MAX STREAK</div>
+              <div className={`text-base ${isMesh ? 'text-[#9fd8ff]' : isTerminal ? 'text-terminal crt-glow' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700] font-bold'}`}>{maxCombo}</div>
             </div>
             )}
             {/* Sync Status Indicator - Only show when logged in (dots only, no cloud icon) */}
             {user && syncStatus && (
               <div className="flex items-center gap-1.5" title={`Last synced: ${syncStatus.lastSyncedAt ? new Date(syncStatus.lastSyncedAt).toLocaleTimeString() : 'Never'}`}>
-                <div className={`w-2 h-2 rounded-full ${syncStatus.connected ? (isTerminal ? 'bg-gradient-to-r from-[#00bfff] to-[#7fdbff]' : 'bg-green-500') : 'bg-red-500'} ${syncStatus.syncing ? 'animate-pulse' : ''}`} />
+                <div className={`w-2 h-2 rounded-full ${syncStatus.connected ? (isMesh ? 'bg-gradient-to-r from-[#3d8fc4] to-[#7fd0ff]' : isTerminal ? 'bg-gradient-to-r from-[#00bfff] to-[#7fdbff]' : 'bg-green-500') : 'bg-red-500'} ${syncStatus.syncing ? 'animate-pulse' : ''}`} />
                 {syncStatus.pendingChanges && <div className="w-2 h-2 rounded-full bg-yellow-500 animate-ping" />}
               </div>
             )}
@@ -975,7 +1039,7 @@ export default function App() {
                 className={themeBtnClass}
                 title={syncStatus.connected ? 'Refresh: pull latest from server' : 'Refresh: reconnect sync'}
               >
-                <RefreshCcw className={`w-4 h-4 ${syncStatus.syncing ? 'animate-spin' : ''} ${isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
+                <RefreshCcw className={`w-4 h-4 ${syncStatus.syncing ? 'animate-spin' : ''} ${isMesh ? 'text-[#9fd8ff]' : isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
               </button>
             )}
             {/* Login/Logout Button */}
@@ -985,12 +1049,12 @@ export default function App() {
                 className={`${themeBtnClass} flex items-center gap-1.5`}
                 title={`Logout as ${user.email}`}
               >
-                <span className={`text-xs max-w-[120px] truncate ${isTerminal ? 'font-terminal' : isVSCode ? 'font-mono' : 'font-sans'} ${
-                  isTerminal ? 'text-terminal' : isVSCode ? 'text-[#d4d4d4]' : 'text-[#1a1a1a]'
+                <span className={`text-xs max-w-[120px] truncate ${isMesh ? 'font-mono' : isTerminal ? 'font-terminal' : isVSCode ? 'font-mono' : 'font-sans'} ${
+                  isMesh ? 'text-[#9fd8ff]' : isTerminal ? 'text-terminal' : isVSCode ? 'text-[#d4d4d4]' : 'text-[#1a1a1a]'
                 }`}>
                   {user.name || user.email}
                 </span>
-                <X className={`w-3 h-3 ${isTerminal ? 'text-terminal' : isVSCode ? 'text-[#858585]' : 'text-[#666666]'}`} />
+                <X className={`w-3 h-3 ${isMesh ? 'text-[#9fd8ff]' : isTerminal ? 'text-terminal' : isVSCode ? 'text-[#858585]' : 'text-[#666666]'}`} />
               </button>
             ) : (
               <button
@@ -998,7 +1062,7 @@ export default function App() {
                 className={themeBtnClass}
                 title="Login"
               >
-                <Lock className={`w-4 h-4 ${isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
+                <Lock className={`w-4 h-4 ${isMesh ? 'text-[#9fd8ff]' : isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
               </button>
             )}
             {/* Send Button - Only show when logged in */}
@@ -1011,13 +1075,13 @@ export default function App() {
               disabled={undoStatus === 'undoing'}
             >
               {undoStatus === 'success' ? (
-                <Check className={`w-4 h-4 ${isTerminal ? 'text-terminal' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700]'}`} />
+                <Check className={`w-4 h-4 ${isMesh ? 'text-[#9fd8ff]' : isTerminal ? 'text-terminal' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700]'}`} />
               ) : undoStatus === 'error' ? (
                 <AlertCircle className="w-4 h-4 text-red-500" />
               ) : undoStatus === 'undoing' ? (
-                <Undo className={`w-4 h-4 animate-pulse ${isTerminal ? 'text-terminal-dim' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
+                <Undo className={`w-4 h-4 animate-pulse ${isMesh ? 'text-[#5e88a8]' : isTerminal ? 'text-terminal-dim' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
               ) : (
-                <Undo className={`w-4 h-4 ${isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
+                <Undo className={`w-4 h-4 ${isMesh ? 'text-[#9fd8ff]' : isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
               )}
             </button>
             <button
@@ -1028,13 +1092,13 @@ export default function App() {
               disabled={sendStatus === 'sending'}
             >
               {sendStatus === 'success' ? (
-                <CheckCircle2 className={`w-4 h-4 ${isTerminal ? 'text-terminal' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700]'}`} />
+                <CheckCircle2 className={`w-4 h-4 ${isMesh ? 'text-[#9fd8ff]' : isTerminal ? 'text-terminal' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700]'}`} />
               ) : sendStatus === 'error' ? (
                 <AlertCircle className="w-4 h-4 text-red-500" />
               ) : sendStatus === 'sending' ? (
-                <Send className={`w-4 h-4 animate-pulse ${isTerminal ? 'text-terminal-dim' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
+                <Send className={`w-4 h-4 animate-pulse ${isMesh ? 'text-[#5e88a8]' : isTerminal ? 'text-terminal-dim' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
               ) : (
-                <Send className={`w-4 h-4 ${isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
+                <Send className={`w-4 h-4 ${isMesh ? 'text-[#9fd8ff]' : isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
               )}
             </button>
             </>
@@ -1044,7 +1108,7 @@ export default function App() {
               className={themeBtnClass}
               title={copied ? 'Copied!' : 'Copy'}
             >
-              {copied ? <Check className={`w-4 h-4 ${isTerminal ? 'text-[#7fdbff]' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700]'}`} /> : <Copy className={`w-4 h-4 ${isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />}
+              {copied ? <Check className={`w-4 h-4 ${isTerminal ? 'text-[#7fdbff]' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700]'}`} /> : <Copy className={`w-4 h-4 ${isMesh ? 'text-[#9fd8ff]' : isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />}
             </button>
             <button
               onClick={() => setViewMode(viewMode === 'edit' ? 'preview' : 'edit')}
@@ -1052,26 +1116,27 @@ export default function App() {
               title={viewMode === 'edit' ? 'Preview' : 'Edit'}
             >
               {viewMode === 'edit'
-                ? <Eye className={`w-4 h-4 ${isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
-                : <Edit className={`w-4 h-4 ${isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
+                ? <Eye className={`w-4 h-4 ${isMesh ? 'text-[#9fd8ff]' : isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
+                : <Edit className={`w-4 h-4 ${isMesh ? 'text-[#9fd8ff]' : isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
               }
             </button>
             <button
               onClick={() => {
-                if (themeMode === 'terminal') setThemeMode('vscode');
+                if (themeMode === 'mesh') setThemeMode('terminal');
+                else if (themeMode === 'terminal') setThemeMode('vscode');
                 else if (themeMode === 'vscode') setThemeMode('modern');
-                else setThemeMode('terminal');
+                else setThemeMode('mesh');
               }}
               className={themeBtnClass}
-              title={`Switch to ${themeMode === 'terminal' ? 'VS Code Theme' : themeMode === 'vscode' ? 'Modern Theme' : 'Terminal Theme'}`}
+              title={`Switch to ${themeMode === 'mesh' ? 'Terminal Theme' : themeMode === 'terminal' ? 'VS Code Theme' : themeMode === 'vscode' ? 'Modern Theme' : 'Mesh Theme'}`}
             >
-              {themeMode === 'terminal' ? <Monitor className="w-4 h-4" /> : themeMode === 'vscode' ? <Sun className="w-4 h-4" /> : <Terminal className="w-4 h-4" />}
+              {themeMode === 'mesh' ? <Sparkles className="w-4 h-4" /> : themeMode === 'terminal' ? <Monitor className="w-4 h-4" /> : themeMode === 'vscode' ? <Sun className="w-4 h-4" /> : <Terminal className="w-4 h-4" />}
             </button>
             <button
               onClick={() => setShowConfig(!showConfig)}
               className={themeBtnClass}
             >
-              <Settings className={`w-4 h-4 ${isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
+              <Settings className={`w-4 h-4 ${isMesh ? 'text-[#9fd8ff]' : isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
             </button>
             {/* Workspace (send target) dropdown — rightmost header button, custom themed popup */}
             {user && (
@@ -1081,8 +1146,8 @@ export default function App() {
                   className={`${themeBtnClass} flex items-center gap-0.5`}
                   title={`Send target: ${workspaces.find((w) => w.id === selectedWorkspaceId)?.name ?? 'Default workspace'}`}
                 >
-                  <FolderKanban className={`w-4 h-4 ${isTerminal ? 'text-terminal' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
-                  <ChevronDown className={`w-3 h-3 transition-transform ${showWorkspaceMenu ? 'rotate-180' : ''} ${isTerminal ? 'text-terminal-dim' : isVSCode ? 'text-[#858585]' : 'text-[#999999]'}`} />
+                  <FolderKanban className={`w-4 h-4 ${isMesh ? 'text-[#9fd8ff]' : isTerminal ? 'text-terminal' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
+                  <ChevronDown className={`w-3 h-3 transition-transform ${showWorkspaceMenu ? 'rotate-180' : ''} ${isMesh ? 'text-[#5e88a8]' : isTerminal ? 'text-terminal-dim' : isVSCode ? 'text-[#858585]' : 'text-[#999999]'}`} />
                 </button>
               </div>
             )}
@@ -1096,15 +1161,15 @@ export default function App() {
             style={{ top: workspaceMenuPos.top, left: workspaceMenuPos.left }}
           >
             <div className={workspaceMenuHeaderClass}>
-              {isTerminal ? '[ SEND TARGET ]' : isVSCode ? 'send target' : 'Send Target'}
+              {isMesh ? 'send target' : isTerminal ? '[ SEND TARGET ]' : isVSCode ? 'send target' : 'Send Target'}
             </div>
             {workspacesLoading ? (
-              <div className={`px-3 py-3 text-sm ${isTerminal ? 'font-terminal text-terminal-dim' : isVSCode ? 'font-mono text-[#858585]' : 'font-sans text-[#999999]'}`}>
-                {isTerminal ? 'LOADING...' : 'Loading workspaces...'}
+              <div className={`px-3 py-3 text-sm ${isMesh ? 'font-mono text-[#5e88a8]' : isTerminal ? 'font-terminal text-terminal-dim' : isVSCode ? 'font-mono text-[#858585]' : 'font-sans text-[#999999]'}`}>
+                {isMesh ? 'Loading workspaces...' : isTerminal ? 'LOADING...' : 'Loading workspaces...'}
               </div>
             ) : workspaces.length === 0 ? (
-              <div className={`px-3 py-3 text-sm ${isTerminal ? 'font-terminal text-terminal-dim' : isVSCode ? 'font-mono text-[#858585]' : 'font-sans text-[#999999]'}`}>
-                {isTerminal ? '[ ACCOUNT DEFAULT ]' : 'No workspaces — messages go to your default'}
+              <div className={`px-3 py-3 text-sm ${isMesh ? 'font-mono text-[#5e88a8]' : isTerminal ? 'font-terminal text-terminal-dim' : isVSCode ? 'font-mono text-[#858585]' : 'font-sans text-[#999999]'}`}>
+                {isMesh ? 'No workspaces — messages go to your default' : isTerminal ? '[ ACCOUNT DEFAULT ]' : 'No workspaces — messages go to your default'}
               </div>
             ) : (
               <>
@@ -1112,7 +1177,7 @@ export default function App() {
                   className={getWorkspaceItemClass(!selectedWorkspaceId)}
                   onClick={() => { setSelectedWorkspaceId(null); setShowWorkspaceMenu(false); }}
                 >
-                  <span className="truncate">{isTerminal ? '-- DEFAULT --' : 'Default workspace'}</span>
+                  <span className="truncate">{isMesh ? 'Default workspace' : isTerminal ? '-- DEFAULT --' : 'Default workspace'}</span>
                   {!selectedWorkspaceId && <Check className="w-3.5 h-3.5 shrink-0" />}
                 </button>
                 {workspaces.map((ws) => (
@@ -1136,6 +1201,7 @@ export default function App() {
 
         {/* Text Editor Wrapper */}
         <div className={editorWrapperClass}>
+          {isMesh && <div className="absolute inset-0 bg-[#134e71]/20 blur-xl transform scale-105 opacity-30" />}
           {isTerminal && <div className="absolute inset-0 bg-terminal/10 blur-xl transform scale-105 opacity-50" />}
           {isVSCode && <div className="absolute inset-0 bg-[#007acc]/5 blur-xl transform scale-105 opacity-30" />}
           {isModern && <div className="absolute inset-0 bg-[#ffd700]/5 blur-xl transform scale-105 opacity-20" />}
@@ -1169,8 +1235,8 @@ export default function App() {
                     [{getLevelLabel()}]
                    </div>
                    {currentLevel === PowerLevel.ManyPower && (
-                      <span className={`text-xs font-terminal ${isTerminal ? 'text-terminal-dim' : isVSCode ? 'text-[#858585]' : 'text-[#666666]'}`}>
-                        {isTerminal ? 'USE WITH CAUTION' : isVSCode ? '<use with caution>' : '⚠ use with caution'}
+                      <span className={`text-xs font-terminal ${isMesh ? 'text-[#5e88a8]' : isTerminal ? 'text-terminal-dim' : isVSCode ? 'text-[#858585]' : 'text-[#666666]'}`}>
+                        {isMesh ? '<use with caution>' : isTerminal ? 'USE WITH CAUTION' : isVSCode ? '<use with caution>' : '⚠ use with caution'}
                       </span>
                    )}
                 </div>
@@ -1184,14 +1250,14 @@ export default function App() {
             {/* Line-number gutter: numbers only on lines that contain text */}
             {viewMode === 'edit' && (
               <div
-                className={`absolute top-0 bottom-0 left-0 z-10 overflow-hidden pointer-events-none select-none ${isTerminal ? 'font-terminal' : isVSCode ? 'font-mono' : 'font-sans'}`}
+                className={`absolute top-0 bottom-0 left-0 z-10 overflow-hidden pointer-events-none select-none ${isMesh ? 'font-mono' : isTerminal ? 'font-terminal' : isVSCode ? 'font-mono' : 'font-sans'}`}
                 style={{ width: `${gutterWidthPx}px` }}
               >
                 <div ref={gutterInnerRef} style={{ paddingTop: 32, fontSize: `${config.fontSize}px` }}>
                   {lines.map((line, i) => (
                     <div key={i} className="leading-relaxed text-left pl-2.5" style={{ height: lineHeights[i] ?? config.fontSize * 1.625 }}>
                       {line.trim() !== '' && (
-                        <span className={isTerminal ? 'text-terminal-dim' : isVSCode ? 'text-[#858585]' : 'text-[#aaaaaa]'}>
+                        <span className={isMesh ? 'text-[#4a7fa5]' : isTerminal ? 'text-terminal-dim' : isVSCode ? 'text-[#858585]' : 'text-[#aaaaaa]'}>
                           {i + 1}
                         </span>
                       )}
@@ -1212,7 +1278,7 @@ export default function App() {
               }}
               spellCheck={false}
               className={textareaClass}
-              placeholder={isTerminal ? "// START TYPING TO CHARGE YOUR POWER..." : isVSCode ? "// Start typing to charge your power..." : "// Start typing to unleash your power..."}
+              placeholder={isMesh ? '// Start typing — the gradient listens...' : isTerminal ? "// START TYPING TO CHARGE YOUR POWER..." : isVSCode ? "// Start typing to charge your power..." : "// Start typing to unleash your power..."}
               style={{ display: viewMode === 'edit' ? 'block' : 'none', fontSize: `${config.fontSize}px`, paddingLeft: `${14 + gutterWidthPx}px`, paddingRight: `${14 + gutterWidthPx}px` }}
             />
             <div
@@ -1238,7 +1304,7 @@ export default function App() {
               )}
             </div>
 
-            <div className={`absolute bottom-4 right-4 text-sm font-mono pointer-events-none ${isTerminal ? 'text-terminal-dim' : isVSCode ? 'text-[#858585]' : 'text-[#999999]'}`}>
+            <div className={`absolute bottom-4 right-4 text-sm font-mono pointer-events-none ${isMesh ? 'text-[#5e88a8]' : isTerminal ? 'text-terminal-dim' : isVSCode ? 'text-[#858585]' : 'text-[#999999]'}`}>
               [{text.length} CHARS]
             </div>
           </div>
@@ -1262,23 +1328,24 @@ export default function App() {
       {/* Configuration Sidebar */}
       <div className={configSidebarClass}>
         <div className="p-6 h-full overflow-y-auto">
-          <div className={`flex justify-between items-center mb-8 border-b ${isTerminal ? 'border-terminal-dim' : isVSCode ? 'border-[#3c3c3c]' : 'border-[#e0e0e0]'} pb-4`}>
+          <div className={`flex justify-between items-center mb-8 border-b ${isMesh ? 'border-[#173a54]' : isTerminal ? 'border-terminal-dim' : isVSCode ? 'border-[#3c3c3c]' : 'border-[#e0e0e0]'} pb-4`}>
             <h2 className={`text-xl flex items-center gap-2 ${(() => {
+              if (isMesh) return 'font-mono text-[#9fd8ff]';
               if (isTerminal) return 'font-terminal text-terminal crt-glow';
               if (isVSCode) return 'font-mono text-[#d4d4d4]';
               return 'font-sans text-[#1a1a1a] font-bold';
             })()}`}>
-              {isTerminal ? '[ CONFIG ]' : isVSCode ? 'Config' : 'Config'}
+              {isMesh ? 'Config' : isTerminal ? '[ CONFIG ]' : isVSCode ? 'Config' : 'Config'}
             </h2>
             <div className="flex items-center gap-3">
               <button onClick={() => setConfig(DEFAULT_CONFIG)} className={themeBtnClass}>
-                <RefreshCcw className={`w-4 h-4 ${isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
+                <RefreshCcw className={`w-4 h-4 ${isMesh ? 'text-[#9fd8ff]' : isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
               </button>
               <button
                 onClick={() => setShowConfig(false)}
                 className={themeBtnClass}
               >
-                <X className={`w-5 h-5 ${isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
+                <X className={`w-5 h-5 ${isMesh ? 'text-[#9fd8ff]' : isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
               </button>
             </div>
           </div>
@@ -1289,10 +1356,12 @@ export default function App() {
                 onClick={() => setConfig({ ...config, effectsEnabled: !config.effectsEnabled })}
                 className={`w-full py-2 px-4 border transition-all duration-200 ${
                   config.effectsEnabled
-                    ? (isTerminal ? 'border-terminal text-terminal font-terminal hover:bg-terminal hover:text-black'
+                    ? (isMesh ? 'border-[#2a5d85] text-[#9fd8ff] font-mono hover:bg-[#2a5d85] hover:text-[#e8f6ff]'
+                       : isTerminal ? 'border-terminal text-terminal font-terminal hover:bg-terminal hover:text-black'
                        : isVSCode ? 'border-[#007acc] text-[#007acc] font-mono hover:bg-[#007acc] hover:text-white'
                        : 'border-[#ffd700] text-[#ffd700] font-sans hover:bg-[#ffd700] hover:text-black')
-                    : (isTerminal ? 'border-terminal-dim text-terminal-dim font-terminal hover:bg-terminal-dim hover:text-black'
+                    : (isMesh ? 'border-[#173a54] text-[#5e88a8] font-mono hover:border-[#2a5d85]'
+                       : isTerminal ? 'border-terminal-dim text-terminal-dim font-terminal hover:bg-terminal-dim hover:text-black'
                        : isVSCode ? 'border-[#3c3c3c] text-[#858585] font-mono hover:border-[#007acc]'
                        : 'border-[#e0e0e0] text-[#999999] font-sans hover:border-[#ffd700]')
                 }`}
@@ -1301,7 +1370,7 @@ export default function App() {
                   ? (isTerminal ? '[ POWER MODE: ON ]' : 'Power Mode: On')
                   : (isTerminal ? '[ PLAIN MODE ]' : 'Plain Mode (no effects)')}
               </button>
-              <div className={`mt-1 text-xs ${isTerminal ? 'text-terminal-dim font-terminal' : isVSCode ? 'text-[#858585] font-mono' : 'text-[#999999] font-sans'}`}>
+              <div className={`mt-1 text-xs ${isMesh ? 'text-[#5e88a8] font-mono' : isTerminal ? 'text-terminal-dim font-terminal' : isVSCode ? 'text-[#858585] font-mono' : 'text-[#999999] font-sans'}`}>
                 {isTerminal ? '[ SHAKE / COMBO / PARTICLES ]' : 'Shake · Combo · Particles'}
               </div>
             </ControlGroup>
@@ -1313,9 +1382,9 @@ export default function App() {
                 onChange={(e) => setConfig({...config, fontSize: Number(e.target.value)})}
                 className={rangeInputClass}
               />
-              <div className={`flex justify-between text-xs mt-1 ${isTerminal ? 'text-terminal-dim font-terminal' : isVSCode ? 'text-[#858585] font-mono' : 'text-[#999999] font-sans'}`}>
+              <div className={`flex justify-between text-xs mt-1 ${isMesh ? 'text-[#5e88a8] font-mono' : isTerminal ? 'text-terminal-dim font-terminal' : isVSCode ? 'text-[#858585] font-mono' : 'text-[#999999] font-sans'}`}>
                 <span>[8px]</span>
-                <span className={isTerminal ? 'text-terminal crt-glow' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700] font-bold'}>[{config.fontSize}px]</span>
+                <span className={isMesh ? 'text-[#9fd8ff]' : isTerminal ? 'text-terminal crt-glow' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700] font-bold'}>[{config.fontSize}px]</span>
                 <span>[32px]</span>
               </div>
             </ControlGroup>
@@ -1327,9 +1396,9 @@ export default function App() {
                 onChange={(e) => setConfig({...config, particleCount: Number(e.target.value)})}
                 className={rangeInputClass}
               />
-              <div className={`flex justify-between text-xs mt-1 ${isTerminal ? 'text-terminal-dim font-terminal' : isVSCode ? 'text-[#858585] font-mono' : 'text-[#999999] font-sans'}`}>
+              <div className={`flex justify-between text-xs mt-1 ${isMesh ? 'text-[#5e88a8] font-mono' : isTerminal ? 'text-terminal-dim font-terminal' : isVSCode ? 'text-[#858585] font-mono' : 'text-[#999999] font-sans'}`}>
                 <span>[1]</span>
-                <span className={isTerminal ? 'text-terminal crt-glow' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700] font-bold'}>[{config.particleCount}]</span>
+                <span className={isMesh ? 'text-[#9fd8ff]' : isTerminal ? 'text-terminal crt-glow' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700] font-bold'}>[{config.particleCount}]</span>
                 <span>[20]</span>
               </div>
             </ControlGroup>
@@ -1341,9 +1410,9 @@ export default function App() {
                 onChange={(e) => setConfig({...config, gravity: Number(e.target.value)})}
                 className={rangeInputClass}
               />
-              <div className={`flex justify-between text-xs mt-1 ${isTerminal ? 'text-terminal-dim font-terminal' : isVSCode ? 'text-[#858585] font-mono' : 'text-[#999999] font-sans'}`}>
+              <div className={`flex justify-between text-xs mt-1 ${isMesh ? 'text-[#5e88a8] font-mono' : isTerminal ? 'text-terminal-dim font-terminal' : isVSCode ? 'text-[#858585] font-mono' : 'text-[#999999] font-sans'}`}>
                 <span>[ZERO]</span>
-                <span className={isTerminal ? 'text-terminal crt-glow' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700] font-bold'}>[{config.gravity.toFixed(2)}]</span>
+                <span className={isMesh ? 'text-[#9fd8ff]' : isTerminal ? 'text-terminal crt-glow' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700] font-bold'}>[{config.gravity.toFixed(2)}]</span>
                 <span>[HEAVY]</span>
               </div>
             </ControlGroup>
@@ -1355,9 +1424,9 @@ export default function App() {
                 onChange={(e) => setConfig({...config, velocity: Number(e.target.value)})}
                 className={rangeInputClass}
               />
-               <div className={`flex justify-between text-xs mt-1 ${isTerminal ? 'text-terminal-dim font-terminal' : isVSCode ? 'text-[#858585] font-mono' : 'text-[#999999] font-sans'}`}>
+               <div className={`flex justify-between text-xs mt-1 ${isMesh ? 'text-[#5e88a8] font-mono' : isTerminal ? 'text-terminal-dim font-terminal' : isVSCode ? 'text-[#858585] font-mono' : 'text-[#999999] font-sans'}`}>
                 <span>[SLOW]</span>
-                <span className={isTerminal ? 'text-terminal crt-glow' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700] font-bold'}>[{config.velocity}]</span>
+                <span className={isMesh ? 'text-[#9fd8ff]' : isTerminal ? 'text-terminal crt-glow' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700] font-bold'}>[{config.velocity}]</span>
                 <span>[FAST]</span>
               </div>
             </ControlGroup>
@@ -1369,36 +1438,72 @@ export default function App() {
                 onChange={(e) => setConfig({...config, baseRadius: Number(e.target.value)})}
                 className={rangeInputClass}
               />
-              <div className={`flex justify-between text-xs mt-1 ${isTerminal ? 'text-terminal-dim font-terminal' : isVSCode ? 'text-[#858585] font-mono' : 'text-[#999999] font-sans'}`}>
+              <div className={`flex justify-between text-xs mt-1 ${isMesh ? 'text-[#5e88a8] font-mono' : isTerminal ? 'text-terminal-dim font-terminal' : isVSCode ? 'text-[#858585] font-mono' : 'text-[#999999] font-sans'}`}>
                 <span>[SMALL]</span>
-                <span className={isTerminal ? 'text-terminal crt-glow' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700] font-bold'}>[{config.baseRadius}]</span>
+                <span className={isMesh ? 'text-[#9fd8ff]' : isTerminal ? 'text-terminal crt-glow' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700] font-bold'}>[{config.baseRadius}]</span>
                 <span>[LARGE]</span>
               </div>
             </ControlGroup>
 
-            <div className={`pt-4 border-t-2 ${isTerminal ? 'border-terminal-dim' : isVSCode ? 'border-[#3c3c3c]' : 'border-[#e0e0e0]'}`}>
-               <h3 className={`text-xs mb-2 ${isTerminal ? 'font-terminal text-terminal' : isVSCode ? 'font-mono text-[#858585]' : 'font-sans text-[#666666]'}`}>
-                 {isTerminal ? 'THRESHOLDS:' : 'Thresholds:'}
+            {/* Mesh theme: editable gradient palette, persisted via powerConfig */}
+            {isMesh && (
+              <ControlGroup label="COLORS" themeMode={themeMode}>
+                <div className="grid grid-cols-4 gap-2">
+                  {config.meshColors.map((c, i) => (
+                    <div key={i} className="flex flex-col items-center gap-1">
+                      <input
+                        type="color"
+                        value={c}
+                        title={`Gradient color ${i + 1}`}
+                        onChange={(e) => {
+                          const next = [...config.meshColors];
+                          next[i] = e.target.value;
+                          setConfig({ ...config, meshColors: next });
+                        }}
+                        className="mesh-color-input"
+                      />
+                      <span className="text-[10px] font-mono text-[#5e88a8]">{i + 1}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex justify-between text-xs mt-1 text-[#5e88a8] font-mono">
+                  <span>[1 BASE]</span>
+                  <span>[2-4 SPOTS]</span>
+                </div>
+                <button
+                  onClick={() => setConfig({ ...config, meshColors: [...MESH_DEFAULT_COLORS] })}
+                  className="mesh-btn w-full py-1.5 mt-2 text-xs"
+                >
+                  Reset colors
+                </button>
+              </ControlGroup>
+            )}
+
+            <div className={`pt-4 border-t-2 ${isMesh ? 'border-[#173a54]' : isTerminal ? 'border-terminal-dim' : isVSCode ? 'border-[#3c3c3c]' : 'border-[#e0e0e0]'}`}>
+               <h3 className={`text-xs mb-2 ${isMesh ? 'font-mono text-[#9fd8ff]' : isTerminal ? 'font-terminal text-terminal' : isVSCode ? 'font-mono text-[#858585]' : 'font-sans text-[#666666]'}`}>
+                 {isMesh ? 'Thresholds:' : isTerminal ? 'THRESHOLDS:' : 'Thresholds:'}
                </h3>
-               <div className={`text-xs space-y-1 ${isTerminal ? 'text-terminal-dim font-terminal' : isVSCode ? 'text-[#858585] font-mono' : 'text-[#999999] font-sans'}`}>
+               <div className={`text-xs space-y-1 ${isMesh ? 'text-[#5e88a8] font-mono' : isTerminal ? 'text-terminal-dim font-terminal' : isVSCode ? 'text-[#858585] font-mono' : 'text-[#999999] font-sans'}`}>
                  <div className="flex justify-between">
                    <span>POWER LEVEL</span>
-                   <span className={isTerminal ? 'text-terminal' : isVSCode ? 'text-[#d4d4d4]' : 'text-[#1a1a1a]'}>[{COMBO_THRESHOLDS.POWER}]</span>
+                   <span className={isMesh ? 'text-[#9fd8ff]' : isTerminal ? 'text-terminal' : isVSCode ? 'text-[#d4d4d4]' : 'text-[#1a1a1a]'}>[{COMBO_THRESHOLDS.POWER}]</span>
                  </div>
                  <div className="flex justify-between">
                    <span>SUPER POWER</span>
-                    <span className={isTerminal ? 'text-terminal crt-glow' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700] font-semibold'}>[{COMBO_THRESHOLDS.SUPER}]</span>
+                    <span className={isMesh ? 'text-[#9fd8ff]' : isTerminal ? 'text-terminal crt-glow' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700] font-semibold'}>[{COMBO_THRESHOLDS.SUPER}]</span>
                  </div>
                  <div className="flex justify-between">
                    <span>MANY POWER</span>
-                    <span className={isTerminal ? 'text-[#d6f4ff] crt-glow' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700] font-bold'}>[{COMBO_THRESHOLDS.MANY}]</span>
+                    <span className={isMesh ? 'text-[#d6f4ff]' : isTerminal ? 'text-[#d6f4ff] crt-glow' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700] font-bold'}>[{COMBO_THRESHOLDS.MANY}]</span>
                  </div>
                  <a
                    href="https://github.com/carterwayneskhizeine/CrazyTypewriter"
                    target="_blank"
                    rel="noopener noreferrer"
                    className={`flex items-center justify-center gap-2 mt-4 py-2 px-4 rounded transition-all duration-200 ${
-                     isTerminal
+                     isMesh
+                       ? 'border border-[#2a5d85] text-[#9fd8ff] hover:bg-[#2a5d85] hover:text-[#e8f6ff]'
+                       : isTerminal
                        ? 'border border-terminal text-terminal hover:bg-terminal hover:text-black'
                        : isVSCode
                        ? 'border border-[#007acc] text-[#007acc] hover:bg-[#007acc] hover:text-white'
@@ -1420,6 +1525,7 @@ export default function App() {
           {/* Backdrop */}
           <div
             className={`absolute inset-0 backdrop-blur-sm ${
+              isMesh ? 'bg-[#02060f]/70' :
               isTerminal ? 'bg-black/70' :
               isVSCode ? 'bg-black/50' :
               'bg-gray-900/30'
@@ -1433,22 +1539,25 @@ export default function App() {
 
           {/* Modal */}
           <div className={`relative z-10 w-full max-w-md ${
+            isMesh ? 'login-modal-mesh' :
             isTerminal ? 'login-modal-terminal' :
             isVSCode ? 'login-modal-vscode' :
             'login-modal-modern'
           }`}>
             {/* Header */}
             <div className={`${
+              isMesh ? 'login-header-mesh' :
               isTerminal ? 'login-header-terminal' :
               isVSCode ? 'login-header-vscode' :
               'login-header-modern'
             }`}>
               <h2 className={`text-lg ${
+                isMesh ? 'text-[#9fd8ff] font-mono' :
                 isTerminal ? 'text-terminal crt-glow font-terminal' :
                 isVSCode ? 'text-[#d4d4d4] font-mono' :
                 'text-[#1a1a1a] font-bold font-sans'
               }`}>
-                {isTerminal ? '[ LOGIN ]' : 'Login'}
+                {isMesh ? 'Login' : isTerminal ? '[ LOGIN ]' : 'Login'}
               </h2>
             </div>
 
@@ -1457,11 +1566,12 @@ export default function App() {
               {/* Error Message */}
               {loginError && (
                 <div className={`mb-4 p-3 ${
+                  isMesh ? 'login-error-mesh' :
                   isTerminal ? 'login-error-terminal' :
                   isVSCode ? 'login-error-vscode' :
                   'login-error-modern'
                 }`}>
-                  {isTerminal ? `[ERROR] ${loginError}` : loginError}
+                  {isMesh ? loginError : isTerminal ? `[ERROR] ${loginError}` : loginError}
                 </div>
               )}
 
@@ -1471,6 +1581,7 @@ export default function App() {
                 value={loginForm.email}
                 onChange={(e) => setLoginForm({ ...loginForm, email: e.target.value })}
                 className={`w-full mb-4 ${
+                  isMesh ? 'login-input-mesh' :
                   isTerminal ? 'login-input-terminal' :
                   isVSCode ? 'login-input-vscode' :
                   'login-input-modern'
@@ -1491,6 +1602,7 @@ export default function App() {
                 value={loginForm.password}
                 onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
                 className={`w-full mb-6 ${
+                  isMesh ? 'login-input-mesh' :
                   isTerminal ? 'login-input-terminal' :
                   isVSCode ? 'login-input-vscode' :
                   'login-input-modern'
@@ -1507,6 +1619,7 @@ export default function App() {
                 onClick={handleLogin}
                 disabled={isLoggingIn}
                 className={`w-full ${
+                  isMesh ? 'login-btn-mesh' :
                   isTerminal ? 'login-btn-terminal' :
                   isVSCode ? 'login-btn-vscode' :
                   'login-btn-modern'
@@ -1527,12 +1640,13 @@ export default function App() {
                   setLoginForm({ email: '', password: '' });
                 }}
                 className={`w-full mt-3 text-sm ${
+                  isMesh ? 'text-[#5e88a8] hover:text-[#9fd8ff] font-mono' :
                   isTerminal ? 'text-terminal-dim hover:text-terminal font-terminal' :
                   isVSCode ? 'text-[#858585] hover:text-[#d4d4d4] font-mono' :
                   'text-[#666666] hover:text-[#1a1a1a] font-sans'
                 }`}
               >
-                {isTerminal ? '[ CANCEL ]' : 'Cancel'}
+                {isMesh ? 'Cancel' : isTerminal ? '[ CANCEL ]' : 'Cancel'}
               </button>
             </div>
           </div>
@@ -1542,7 +1656,8 @@ export default function App() {
   );
 }
 
-const ControlGroup: React.FC<{ label: string; children: React.ReactNode; themeMode?: ThemeMode }> = ({ label, children, themeMode = 'terminal' }) => {
+const ControlGroup: React.FC<{ label: string; children: React.ReactNode; themeMode?: ThemeMode }> = ({ label, children, themeMode = 'mesh' }) => {
+  const isMesh = themeMode === 'mesh';
   const isTerminal = themeMode === 'terminal';
   const isVSCode = themeMode === 'vscode';
   const isModern = themeMode === 'modern';
@@ -1550,6 +1665,7 @@ const ControlGroup: React.FC<{ label: string; children: React.ReactNode; themeMo
   return (
     <div>
       <label className={`block text-xs mb-2 ${(() => {
+        if (isMesh) return 'font-mono text-[#9fd8ff] tracking-wider';
         if (isTerminal) return 'font-terminal text-terminal crt-glow-subtle tracking-wider';
         if (isVSCode) return 'font-mono text-[#d4d4d4] tracking-wider';
         return 'font-sans text-[#1a1a1a] font-semibold tracking-wider';

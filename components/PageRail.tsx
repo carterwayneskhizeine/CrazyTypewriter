@@ -29,6 +29,7 @@ export const PageRail: React.FC<PageRailProps> = ({
   onRename,
   onDelete,
 }) => {
+  const isMesh = themeMode === 'mesh';
   const isTerminal = themeMode === 'terminal';
   const isVSCode = themeMode === 'vscode';
 
@@ -92,7 +93,9 @@ export const PageRail: React.FC<PageRailProps> = ({
   const footerClass = 'relative z-10 flex flex-col items-center shrink-0';
 
   const toggleBtnClass = `flex h-7 w-14 shrink-0 items-center justify-center cursor-pointer transition-all duration-150 ${
-    isTerminal
+    isMesh
+      ? 'rounded text-[#5e88a8] hover:bg-[#2a5d85]/25 hover:text-[#9fd8ff]'
+      : isTerminal
       ? 'text-terminal hover:bg-terminal-green'
       : isVSCode
       ? 'rounded text-[#858585] hover:bg-[#007acc]/15 hover:text-[#3794ff]'
@@ -100,6 +103,9 @@ export const PageRail: React.FC<PageRailProps> = ({
   }`;
 
   const railClass = (() => {
+    // No backdrop-filter here: blurred layers inside a touch-scrollable surface
+    // break touch dragging (reproduced; the other themes never had it)
+    if (isMesh) return 'relative z-10 flex items-center gap-2 px-2 border-t border-[#1e4d6e] bg-[#04101f]/90 shrink-0';
     if (isTerminal) return 'relative z-10 flex items-center gap-2 px-2 border-t-2 border-terminal bg-terminal-black shrink-0';
     if (isVSCode) return 'relative z-10 flex items-center gap-2 px-2 border-t border-[#3c3c3c] bg-[#252526] shrink-0';
     return 'relative z-10 flex items-center gap-2 px-2 border-t border-[#ffd700] bg-[#fffde7] shrink-0';
@@ -108,13 +114,22 @@ export const PageRail: React.FC<PageRailProps> = ({
   const cardBaseClass =
     'group relative flex h-10 w-32 sm:w-44 shrink-0 items-center gap-1.5 pl-2.5 pr-1.5 text-left transition-all duration-150 cursor-pointer select-none';
 
-  const cardTitleClass = isTerminal ? 'font-terminal text-xs' : isVSCode ? 'font-mono text-xs' : 'font-sans text-xs';
+  const cardTitleClass = isMesh ? 'font-mono text-xs' : isTerminal ? 'font-terminal text-xs' : isVSCode ? 'font-mono text-xs' : 'font-sans text-xs';
 
   const snippetClass = `truncate text-[10px] leading-tight ${
-    isTerminal ? 'font-terminal opacity-70' : isVSCode ? 'font-mono opacity-70' : 'font-sans opacity-60'
+    isMesh ? 'font-mono opacity-70' : isTerminal ? 'font-terminal opacity-70' : isVSCode ? 'font-mono opacity-70' : 'font-sans opacity-60'
   }`;
 
   const getCardClass = (active: boolean) => {
+    if (isMesh) {
+      // Translucent dark cards over the gradient — no backdrop-filter (it sits
+      // inside the touch-scrollable rail and breaks touch dragging)
+      return `${cardBaseClass} rounded-md border ${
+        active
+          ? 'border-[#3d8fc4] bg-[#0f2f4d] text-[#dff3ff]'
+          : 'border-[#1e4d6e] bg-[#04101f]/80 text-[#9fd8ff] hover:border-[#3d8fc4]'
+      }`;
+    }
     if (isTerminal) {
       // Terminal theme MUST use the hand-written bright classes: `bg-terminal`
       // is a dark navy override (#001122) and `border-terminal-dim` doesn't
@@ -143,7 +158,9 @@ export const PageRail: React.FC<PageRailProps> = ({
   // Action buttons sit on the ACTIVE card only: bright bg in every theme, so
   // they are dark-on-bright (terminal) / white-on-blue (vscode) / dark-on-gold (modern)
   const actionBtnClass = `flex h-6 w-6 shrink-0 items-center justify-center rounded transition-all ${
-    isTerminal
+    isMesh
+      ? 'text-[#c2e9ff]/80 hover:bg-[#2a5d85]/40 hover:text-[#e8f6ff]'
+      : isTerminal
       ? 'text-[#001122] opacity-70 hover:opacity-100'
       : isVSCode
       ? 'text-white/70 hover:bg-white/20 hover:text-white'
@@ -151,13 +168,16 @@ export const PageRail: React.FC<PageRailProps> = ({
   }`;
 
   const renameInputClass = (() => {
+    if (isMesh) return 'min-w-0 flex-1 bg-transparent font-mono text-xs text-[#dff3ff] focus:outline-none placeholder:text-[#dff3ff]/40';
     if (isTerminal) return 'min-w-0 flex-1 bg-transparent font-terminal text-xs text-[#001122] focus:outline-none placeholder:text-[#001122]/40';
     if (isVSCode) return 'min-w-0 flex-1 bg-transparent font-mono text-xs text-white focus:outline-none placeholder:text-white/40';
     return 'min-w-0 flex-1 bg-transparent font-sans text-xs text-[#1a1a1a] focus:outline-none placeholder:text-[#1a1a1a]/40';
   })();
 
   const addBtnClass = `flex h-10 w-11 shrink-0 items-center justify-center transition-all duration-150 ${
-    isTerminal
+    isMesh
+      ? 'rounded text-[#5e88a8] hover:bg-[#2a5d85]/25 hover:text-[#9fd8ff]'
+      : isTerminal
       ? 'text-terminal hover:bg-terminal-green'
       : isVSCode
       ? 'rounded text-[#858585] hover:bg-[#007acc]/15 hover:text-[#3794ff]'
@@ -166,7 +186,7 @@ export const PageRail: React.FC<PageRailProps> = ({
 
   const previewOf = (page: EditorPage): string => {
     const firstLine = page.content.split('\n').find((line) => line.trim() !== '');
-    if (!firstLine) return isTerminal ? '( empty )' : isVSCode ? '// empty' : 'Empty';
+    if (!firstLine) return isMesh ? '// empty' : isTerminal ? '( empty )' : isVSCode ? '// empty' : 'Empty';
     return firstLine.trim();
   };
 

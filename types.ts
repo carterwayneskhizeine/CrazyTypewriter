@@ -5,8 +5,10 @@ export interface EditorPage {
   content: string;
 }
 
-// Theme is defined here so components (PageRail) can share it with App
-export type ThemeMode = 'terminal' | 'vscode' | 'modern';
+// Theme is defined here so components (PageRail) can share it with App.
+// 'mesh' is the default: Paper Shaders MeshGradient background that reacts
+// to typing (see components/MeshBackground.tsx).
+export type ThemeMode = 'mesh' | 'terminal' | 'vscode' | 'modern';
 
 export interface PowerConfig {
   gravity: number;
@@ -18,6 +20,8 @@ export interface PowerConfig {
   spawnHeightOffset: number;
   fontSize: number;
   effectsEnabled: boolean;
+  /** Mesh theme gradient palette (4 hex colors), persisted in localStorage */
+  meshColors: string[];
 }
 
 export enum PowerLevel {

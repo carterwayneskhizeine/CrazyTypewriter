@@ -13,19 +13,21 @@ Gamified text editor with particle effects, screen shake, and combo tracking. Bu
 - Particle System (canvas-based, spawns at caret position)
 - Screen Shake (intensity scales with combo count)
 - Combo System with Dynamic HUD (follows cursor position)
-- 3 Themes: Retro Terminal, VS Code Modern, Modern Wild White
+- 4 Themes: Mesh (default, animated Paper Shaders MeshGradient background reacting to typing), Retro Terminal, VS Code, Modern Wild White
 - Markdown Preview, Copy to Clipboard, Send to Server
 - **Markdown stack**: `react-markdown` + `remark-gfm` (tables/strikethrough/task lists) + `rehype-raw` + `rehype-highlight` (syntax colors in `index.html` per theme); ```mermaid fences render via `components/MermaidDiagram.tsx` (zoom/fullscreen viewer). Preview only mounts in preview mode (typing performance).
 - **User Authentication**: Login/logout with NextAuth 5 credentials provider
 - **Multi-Device Sync**: Real-time sync via WebSocket (requires login)
 - **Line-Number Gutter**: left gutter in edit mode; numbers only on non-empty lines, wrap-aware (hidden mirror div measures per-logical-line height), scroll-synced with the textarea
 - **Effects Toggle**: settings panel "Power Mode / Plain Mode" switch (`config.effectsEnabled`, persisted in localStorage `powerConfig`) disables shake/combo/particles/HUD for a plain editing experience
+- **Mesh Color Settings**: settings panel "COLORS" section (mesh theme only): four `<input type="color">` pickers (1 = base background, 2–4 = moving gradient spots) + a Reset button; edits apply imperatively via `setUniforms` and persist in localStorage `powerConfig.meshColors`; loaded values are sanitized (`sanitizeMeshColors` in `App.tsx` — only a 4-length `#rrggbb` array is accepted, anything else falls back to defaults)
 - Responsive Design
 
 ## Tech Stack
 - React 19 + TypeScript
 - Tailwind CSS (CDN) + Lucide React Icons
 - HTML5 Canvas for particles (`requestAnimationFrame`)
+- WebGL shaders: `@paper-design/shaders` **exact pin `0.0.84`** (MeshGradient for the mesh theme)
 - CSS Keyframes for UI shake
 - Deployment: Docker + Nginx (multi-stage build)
 
@@ -115,7 +117,7 @@ Google-Docs-mobile-style bottom page rail: edit several pages in one session and
 - Tap card → switch page (textarea scroll + gutter transform reset to top)
 - Pencil on the active card → inline rename (Enter/blur commits, Esc cancels, empty titles rejected)
 - Trash on the active card → two-tap confirm (2.5s window); the only remaining page can't be deleted; deleting the active page activates the nearest neighbor
-- Theme styling follows the 3 themes like every other surface; `.page-rail` CSS in `index.html` mirrors the header-toolbar swipe pattern
+- Theme styling follows the 4 themes like every other surface; `.page-rail` CSS in `index.html` mirrors the header-toolbar swipe pattern
 
 **Persistence & sync** (`utils/pages.ts`):
 - Pages persist to localStorage `crazytypewriter_pages_v1` (works logged-out; also the local cache when logged in)
@@ -125,16 +127,27 @@ Google-Docs-mobile-style bottom page rail: edit several pages in one session and
 - Limits: `MAX_PAGES` = 50; default titles `Page N` continue from the highest N already present (stays unique after deletions)
 
 ## Theme System
-Three themes in cyclic rotation: Terminal → VS Code → Modern → Terminal
+Four themes in cyclic rotation: Mesh → Terminal → VS Code → Modern → Mesh
+- **Mesh (default):** Animated WebGL MeshGradient background (Paper Shaders) that reacts to typing; translucent dark panels, ice-blue text, no CRT effects
 - **Terminal:** Electronic blue (#00BFFF) monochrome, CRT effects, block cursor
 - **VS Code:** Dark theme, clean flat design, thin cursor
 - **Modern:** White background, neon pink/cyan/yellow accents, random particle colors
 
-**Implementation:**
-- `themeMode` state: `ThemeMode = 'terminal' | 'vscode' | 'modern'` (defined in `types.ts`, shared with components)
-- Theme-specific color arrays: `TERMINAL_LEVEL_COLORS`, `VSCODE_LEVEL_COLORS`, `MODERN_LEVEL_COLORS`
+**Mesh theme implementation:**
+- `components/MeshBackground.tsx` — full-viewport background layer (fixed, z-0). Mounts the **vanilla** `ShaderMount` from `@paper-design/shaders` (pinned exact `0.0.84`; upstream ships breaking changes under 0.0.x) with `meshGradientFragmentShader` — not the React wrapper, which rebuilds uniforms on every prop change
+- Keystrokes bump `typingEnergyRef` (0..1, +0.12 per key, ~450ms half-life decay in a rAF loop). Energy drives `speed` / `u_distortion` / `u_swirl` via imperative `setSpeed()` / `setUniforms(partial)` — typing never re-renders React. The bump happens in `handleInput` **before** the `effectsEnabled` gate, so the background responds in Plain Mode too
+- WebGL2 unavailable → `ShaderMount` constructor throws → static CSS gradient fallback (`.mesh-fallback` in `index.html`); the fallback gradient is rebuilt inline from the current palette, so user color edits show there too
+- Palette: default `MESH_DEFAULT_COLORS` (exported from `MeshBackground.tsx`, index 0 = base, 1–3 = spots); user-adjustable via the config sidebar (see Mesh Color Settings above), applied through the `colors` prop → `setUniforms({ u_colors, u_colorsCount })`
+- `prefers-reduced-motion: reduce` → shader mounted with `speed 0` + fixed frame (no rAF loop, no typing reaction)
+- ShaderMount pauses itself when the tab is hidden or the layer leaves the viewport (library behavior)
+- Mesh UI surfaces use hand-written classes in `index.html` (`.mesh-btn`, `.mesh-box`, `.mesh-range`, `.mesh-scrollbar`, `.mesh-panel`, `.mesh-item-*`, `.mesh-markdown-preview`, `.login-*-mesh`) — same rule as `bg-terminal-green`: dynamically rendered rows must not rely on Tailwind CDN runtime generation
+- **No `backdrop-filter` on touch-scrollable surfaces** (header toolbar, page rail + cards, editor box): blurred layers break touch dragging (reproduced: same CDP touch drag scrolled the terminal rail but not the blurred mesh rail). These surfaces rely on the plain `overflow-x: auto` pattern shared by all themes (`.header-tools` / `.page-rail` in `index.html`). Blur stays only on static overlays without scrollable content (config sidebar, login modal)
+
+**Implementation (all themes):**
+- `themeMode` state: `ThemeMode = 'mesh' | 'terminal' | 'vscode' | 'modern'` (defined in `types.ts`, shared with components); initial value `'mesh'`, not persisted (resets to Mesh on reload)
+- Theme-specific color arrays: `MESH_LEVEL_COLORS`, `TERMINAL_LEVEL_COLORS`, `VSCODE_LEVEL_COLORS`, `MODERN_LEVEL_COLORS`
 - Helper function: `getLevelColors(theme, level)`
-- Theme flags: `isTerminal`, `isVSCode`, `isModern`
+- Theme flags: `isMesh`, `isTerminal`, `isVSCode`, `isModern`
 - Modern theme uses `MODERN_NEON_COLORS` for random particles regardless of power level
 
 ## Power Levels (Combo Thresholds)

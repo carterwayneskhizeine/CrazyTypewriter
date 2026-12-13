@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { mountMermaidViewer } from '../utils/mermaidViewer';
 
-type ThemeMode = 'terminal' | 'vscode' | 'modern';
+type ThemeMode = 'mesh' | 'terminal' | 'vscode' | 'modern';
 
 interface MermaidDiagramProps {
   code: string;
