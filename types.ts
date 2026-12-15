@@ -24,6 +24,8 @@ export interface PowerConfig {
   meshColors: string[];
   /** Mesh theme editor text color (hex), persisted in localStorage */
   meshTextColor: string;
+  /** AI ghost-text completion (DeepSeek FIM via /api/ai/complete, login-gated). Default off. */
+  aiComplete: boolean;
 }
 
 export enum PowerLevel {

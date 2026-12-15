@@ -366,6 +366,48 @@
         background: rgba(42, 93, 133, 0.3) !important;
       }
 
+      /* ===================== AI ghost-text completion =====================
+         Overlay mirrors the textarea's box model exactly (same font class,
+         font-size, padding and line-height are set inline from App.tsx) and
+         renders text-up-to-caret invisibly followed by the dimmed suggestion,
+         so wrapping matches the textarea pixel-for-pixel. scrollbar-gutter
+         reserves the same room as the textarea's scrollbar so long lines wrap
+         at the same column. Dynamically rendered → hand-written classes per
+         the bg-terminal-green rule. */
+      .ai-ghost-overlay {
+        position: absolute;
+        inset: 0;
+        z-index: 5;
+        pointer-events: none;
+        overflow: hidden;
+        scrollbar-gutter: stable;
+        white-space: pre-wrap;
+        overflow-wrap: break-word;
+        line-height: 1.625;
+        user-select: none;
+      }
+
+      .ai-ghost-before {
+        color: transparent;
+      }
+
+      .ai-ghost-suggestion-mesh {
+        /* inherits the user-set text color, just dimmed */
+        opacity: 0.45;
+      }
+
+      .ai-ghost-suggestion-terminal {
+        color: #0087b3;
+      }
+
+      .ai-ghost-suggestion-vscode {
+        color: #858585;
+      }
+
+      .ai-ghost-suggestion-modern {
+        color: #999999;
+      }
+
       /* Markdown preview: calm variant of the terminal styles */
       .mesh-markdown-preview {
         overflow-y: auto;

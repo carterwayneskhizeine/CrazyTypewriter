@@ -22,6 +22,7 @@ import { PowerConfig, Particle, PowerLevel, User, SyncStatus, EditorPage, ThemeM
 import { MeshBackground, MESH_DEFAULT_COLORS } from './components/MeshBackground';
 import { useSync } from './hooks/useSync';
 import { useWorkspaces } from './hooks/useWorkspaces';
+import { useAiComplete } from './hooks/useAiComplete';
 
 // Sanitizer for the markdown preview: rehype-raw parses typed/pasted HTML
 // into real elements, so everything must pass this schema before rendering
@@ -49,6 +50,7 @@ const DEFAULT_CONFIG: PowerConfig = {
   effectsEnabled: true,
   meshColors: [...MESH_DEFAULT_COLORS],
   meshTextColor: '#9fd8ff',
+  aiComplete: false,
 };
 
 // localStorage is untrusted input: only accept an array of four #rrggbb
@@ -340,6 +342,18 @@ export default function App() {
   const comboTimeoutRef = useRef<number | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
+  // AI ghost-text completion. Login-gated twice: `enabled` requires a logged-in
+  // user (guests never fire requests, sidebar toggle hidden for them), and the
+  // backend answers 401 without a verified session cookie.
+  const ai = useAiComplete({
+    enabled: config.aiComplete && !!user,
+    text,
+    inputRef,
+    updateContent: updateActiveContent,
+  });
+  const { suggestion: aiSuggestion } = ai;
+  const aiGhostRef = useRef<HTMLDivElement>(null);
+
   // Persist config (font size, effects toggle, sliders) across reloads
   useEffect(() => {
     try { localStorage.setItem('powerConfig', JSON.stringify(config)); } catch { /* storage full/unavailable */ }
@@ -527,6 +541,11 @@ export default function App() {
     // background breathes with typing even in Plain Mode)
     typingEnergyRef.current = Math.min(1, typingEnergyRef.current + 0.12);
 
+    // AI completion: re-debounce the ghost suggestion on every input (before
+    // the effects gate — completion works in Plain Mode too; IME compositions
+    // are skipped inside the hook via setComposing)
+    ai.notifyInput();
+
     // Plain mode: skip combo counting, particles, shake and caret tracking
     if (!config.effectsEnabled) return;
 
@@ -578,6 +597,21 @@ export default function App() {
     // Trigger Effects
     spawnParticles(spawnX, spawnY, level);
     triggerShake(level);
+  };
+
+  // AI suggestion keyboard handling: Tab accepts, Escape dismisses, caret
+  // navigation invalidates (the ghost is anchored to one caret position)
+  const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!aiSuggestion) return;
+    if (e.key === 'Tab' && !e.shiftKey) {
+      e.preventDefault();
+      ai.accept();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      ai.dismiss();
+    } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) {
+      ai.dismiss();
+    }
   };
 
   const handleCopy = async () => {
@@ -1287,9 +1321,16 @@ export default function App() {
               ref={inputRef}
               value={text}
               onChange={handleInput}
+              onKeyDown={handleTextareaKeyDown}
+              onClick={() => { if (aiSuggestion) ai.dismiss(); }}
+              onCompositionStart={() => ai.setComposing(true)}
+              onCompositionEnd={() => ai.setComposing(false)}
               onScroll={(e) => {
                 if (gutterInnerRef.current) {
                   gutterInnerRef.current.style.transform = `translateY(${-e.currentTarget.scrollTop}px)`;
+                }
+                if (aiGhostRef.current) {
+                  aiGhostRef.current.scrollTop = e.currentTarget.scrollTop;
                 }
               }}
               spellCheck={false}
@@ -1297,6 +1338,45 @@ export default function App() {
               placeholder={isMesh ? '// Start typing — the gradient listens...' : isTerminal ? "// START TYPING TO CHARGE YOUR POWER..." : isVSCode ? "// Start typing to charge your power..." : "// Start typing to unleash your power..."}
               style={{ display: viewMode === 'edit' ? 'block' : 'none', fontSize: `${config.fontSize}px`, paddingLeft: `${14 + gutterWidthPx}px`, paddingRight: `${14 + gutterWidthPx}px`, color: isMesh ? config.meshTextColor : undefined }}
             />
+            {/* AI ghost-text suggestion: an overlay mirroring the textarea's exact
+                box model (font class, size, padding) — prefix rendered transparent,
+                completion dimmed, so text wraps pixel-for-pixel like the real text */}
+            {aiSuggestion && viewMode === 'edit' && (
+              <div
+                ref={(el) => {
+                  aiGhostRef.current = el;
+                  if (el) el.scrollTop = inputRef.current?.scrollTop ?? 0;
+                }}
+                aria-hidden
+                className={`ai-ghost-overlay ${isMesh ? 'font-mono' : isTerminal ? 'font-terminal' : isVSCode ? 'font-mono' : 'font-sans'}`}
+                style={{
+                  fontSize: `${config.fontSize}px`,
+                  paddingTop: 32,
+                  paddingBottom: 32,
+                  paddingLeft: `${14 + gutterWidthPx}px`,
+                  paddingRight: `${14 + gutterWidthPx}px`,
+                }}
+              >
+                <span className="ai-ghost-before">{text.slice(0, aiSuggestion.caret)}</span>
+                <span className={isMesh ? 'ai-ghost-suggestion-mesh' : isTerminal ? 'ai-ghost-suggestion-terminal' : isVSCode ? 'ai-ghost-suggestion-vscode' : 'ai-ghost-suggestion-modern'}>
+                  {aiSuggestion.text}
+                </span>
+              </div>
+            )}
+            {/* AI accept chip: tap-friendly accept for touch devices (no Tab key);
+                doubles as the desktop affordance. Positioned bottom-left so it
+                never covers the char counter */}
+            {aiSuggestion && viewMode === 'edit' && (
+              <button
+                onClick={ai.accept}
+                className={`${themeBtnClass} absolute bottom-3 left-3 z-20 flex items-center gap-1`}
+                title={isTerminal ? '[ ACCEPT AI COMPLETION ]' : 'Accept AI completion (Tab)'}
+              >
+                <span className={`text-xs ${isMesh ? 'font-mono' : isTerminal ? 'font-terminal' : isVSCode ? 'font-mono' : 'font-sans'}`}>
+                  {isTerminal ? '[ TAB ⇥ ]' : 'Tab ⇥'}
+                </span>
+              </button>
+            )}
             <div
               className={previewClass}
               style={{ display: viewMode === 'preview' ? 'block' : 'none', fontSize: `${config.fontSize}px`, color: isMesh ? config.meshTextColor : undefined }}
@@ -1390,6 +1470,44 @@ export default function App() {
                 {isTerminal ? '[ SHAKE / COMBO / PARTICLES ]' : 'Shake · Combo · Particles'}
               </div>
             </ControlGroup>
+
+            {/* AI ghost-text completion — logged-in users only (guests never
+                see the toggle; the backend also rejects them with 401) */}
+            {user && (
+              <ControlGroup label="AI COMPLETION" themeMode={themeMode}>
+                <button
+                  onClick={() => {
+                    ai.dismiss();
+                    setConfig({ ...config, aiComplete: !config.aiComplete });
+                  }}
+                  className={`w-full py-2 px-4 border transition-all duration-200 ${
+                    config.aiComplete
+                      ? (isMesh ? 'border-[#2a5d85] text-[#9fd8ff] font-mono hover:bg-[#2a5d85] hover:text-[#e8f6ff]'
+                         : isTerminal ? 'border-terminal text-terminal font-terminal hover:bg-terminal hover:text-black'
+                         : isVSCode ? 'border-[#007acc] text-[#007acc] font-mono hover:bg-[#007acc] hover:text-white'
+                         : 'border-[#ffd700] text-[#ffd700] font-sans hover:bg-[#ffd700] hover:text-black')
+                      : (isMesh ? 'border-[#173a54] text-[#5e88a8] font-mono hover:border-[#2a5d85]'
+                         : isTerminal ? 'border-terminal-dim text-terminal-dim font-terminal hover:bg-terminal-dim hover:text-black'
+                         : isVSCode ? 'border-[#3c3c3c] text-[#858585] font-mono hover:border-[#007acc]'
+                         : 'border-[#e0e0e0] text-[#999999] font-sans hover:border-[#ffd700]')
+                  }`}
+                >
+                  {config.aiComplete
+                    ? (isTerminal ? '[ AI COMPLETION: ON ]' : 'AI Completion: On')
+                    : (isTerminal ? '[ AI COMPLETION: OFF ]' : 'AI Completion: Off')}
+                </button>
+                <div className={`mt-1 text-xs ${isMesh ? 'text-[#5e88a8] font-mono' : isTerminal ? 'text-terminal-dim font-terminal' : isVSCode ? 'text-[#858585] font-mono' : 'text-[#999999] font-sans'}`}>
+                  {isTerminal
+                    ? '[ PAUSE → GHOST TEXT → TAB ACCEPT → ESC DISMISS ]'
+                    : 'Pause while typing for a ghost suggestion · Tab accept · Esc dismiss'}
+                </div>
+                {ai.error && (
+                  <div className="mt-1 text-xs text-red-500">
+                    {isTerminal ? `[ERROR] ${ai.error}` : ai.error}
+                  </div>
+                )}
+              </ControlGroup>
+            )}
 
             <ControlGroup label="FONT SIZE" themeMode={themeMode}>
               <input

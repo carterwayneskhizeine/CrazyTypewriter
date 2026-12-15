@@ -20,6 +20,10 @@ services:
       - PORT=3001
       - CORS_ORIGIN=${CORS_ORIGIN:-http://localhost:15111}
       - AUTH_BASE_URL=${VITE_POST_HOST}
+      # DeepSeek FIM completion proxy (server-side only; never in the browser
+      # bundle). Feature degrades to a 503 when unset.
+      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
+      - DEEPSEEK_MODEL=${DEEPSEEK_MODEL:-deepseek-flash}
     volumes:
       - ./sync-server/data:/app/data
     restart: always

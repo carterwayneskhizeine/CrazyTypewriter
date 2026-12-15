@@ -1,6 +1,6 @@
 # Power Mode Typer - Developer Guide
 
-> **本文件是唯一的开发主文档**（CLAUDE.md 只留指向这里的指针，GEMINI.md 已删除）。
+> **本文件是唯一的开发主文档**（CLAUDE.md 只留指向这里的指针）。
 > 所有项目文档改动只需要维护这一个文件。
 
 **Startup:** `docker compose up -d --build` (do NOT use npm)
@@ -21,6 +21,7 @@ Gamified text editor with particle effects, screen shake, and combo tracking. Bu
 - **Line-Number Gutter**: left gutter in edit mode; numbers only on non-empty lines, wrap-aware (hidden mirror div measures per-logical-line height), scroll-synced with the textarea
 - **Effects Toggle**: settings panel "Power Mode / Plain Mode" switch (`config.effectsEnabled`, persisted in localStorage `powerConfig`) disables shake/combo/particles/HUD for a plain editing experience
 - **Mesh Color Settings**: settings panel "COLORS" section (mesh theme only): four `<input type="color">` pickers (1 = base background, 2–4 = moving gradient spots) + a "TEXT" picker (editor text color) + a Reset button; palette edits apply imperatively via `setUniforms`, all values persist in localStorage `powerConfig.meshColors` / `powerConfig.meshTextColor`; loaded values are sanitized (`sanitizeMeshColors` / `sanitizeHexColor` in `App.tsx` — malformed values fall back to defaults)
+- **AI Text Completion** (login-only, default off): DeepSeek FIM ghost-text suggestions while typing — see the "AI Text Completion" section below
 - Responsive Design
 
 ## Tech Stack
@@ -126,6 +127,23 @@ Google-Docs-mobile-style bottom page rail: edit several pages in one session and
 - Undo restores the previous server version of the whole collection (same envelope rules)
 - Limits: `MAX_PAGES` = 50; default titles `Page N` continue from the highest N already present (stays unique after deletions)
 
+## AI Text Completion（AI 补全）
+
+DeepSeek FIM (Fill-In-the-Middle) ghost-text completion for prose: pause while typing and a dimmed suggestion appears inline at the caret; **Tab** accepts, **Esc** dismisses, caret movement / clicking elsewhere dismisses. Default **off**; the sidebar "AI COMPLETION" toggle only renders for logged-in users.
+
+**Login gating is enforced twice:**
+1. Frontend: the toggle is rendered only when `user` exists, and the hook's `enabled` flag is `config.aiComplete && !!user` — guests never fire requests
+2. Backend: `POST /api/ai/complete` runs `validateSession` (identity from the verified WhiteNote session cookie only) — guests and expired sessions get 401
+
+**Architecture (key must never reach the browser bundle):**
+- `sync-server/src/routes/ai.ts` — the ONLY place the DeepSeek key is used (`DEEPSEEK_API_KEY` env, injected via docker-compose into the sync-server container). Forwards `{prompt, suffix}` to `https://api.deepseek.com/beta/completions` (model `deepseek-flash`, override with `DEEPSEEK_MODEL`), returns `{text}`. Server-side caps: prompt tail 4000 chars / suffix head 1200 chars / `max_tokens` 64 / upstream timeout 8s; per-user throttle: sliding 30 req/min + 1 concurrent request (429 otherwise); upstream error bodies are never echoed (generic 502)
+- `nginx/default.conf` — `location /api/ai/` proxies to `sync-server:3001` (legacy identity headers blanked, same as the sync location)
+- `hooks/useAiComplete.ts` — debounce (600ms) + fetch + accept/dismiss state. `request()`/`accept()` read value + caret from the **live textarea element**, never from the React closure (the notifyInput closure is created in the render before the last keystroke's commit — a captured `text` lags one keystroke behind). Apply-time guards: document unchanged + caret still collapsed at the captured offset, else the suggestion is dropped. IME compositions (`setComposing`) pause the whole flow
+- Ghost overlay (`App.tsx` + `.ai-ghost-overlay*` CSS in `index.html`) — an absolutely positioned mirror of the textarea's box model (same hand-written font class, `config.fontSize`, identical padding incl. gutter inset, `line-height: 1.625`); renders `text.slice(0, caret)` as a transparent span followed by the dimmed suggestion, so wrapping matches the textarea pixel-for-pixel; `scrollbar-gutter: stable` reserves the same room as the textarea's scrollbar; scroll-synced via `scrollTop` in the textarea's `onScroll` + on mount
+- Accept chip ("Tab ⇥", bottom-left of the editor box) — tap-friendly accept for touch devices that have no Tab key
+- Setting: `config.aiComplete` in localStorage `powerConfig` (default `false` in `DEFAULT_CONFIG`); a 401 surfaces "Login required for AI completion" under the toggle for 4s
+
+
 ## Theme System
 Four themes in cyclic rotation: Mesh → Terminal → VS Code → Modern → Mesh
 - **Mesh (default):** Animated WebGL MeshGradient background (Paper Shaders) that reacts to typing; main surfaces are transparent so the gradient shows straight through, all main-UI text color user-settable (default ice blue), no CRT effects
@@ -167,6 +185,8 @@ Colors differ per theme (electronic blue/blue/neon), Modern theme has expanded n
 - `types.ts` - TypeScript interfaces (PowerConfig, Particle, User, EditorPage, SyncStatus, ThemeMode)
 - `utils/caret.ts` - Cursor position tracking
 - `utils/pages.ts` - Multi-page envelope serialization/parsing + localStorage persistence
+- `hooks/useAiComplete.ts` - AI ghost-text completion hook (debounce/fetch/accept)
+- `sync-server/src/routes/ai.ts` - DeepSeek FIM proxy (login-gated, key stays server-side)
 - `utils/mermaidViewer.ts` - Plain-DOM mermaid renderer with zoom/pan/fullscreen (mermaid v12, dynamic import)
 - `components/MermaidDiagram.tsx` - React wrapper for mermaidViewer, wired via ReactMarkdown `pre` override
 - `components/PageRail.tsx` - Bottom multi-page switcher (add/switch/rename/delete)
@@ -252,6 +272,7 @@ All proxied through nginx to `https://whitenote.goldierill.com`:
 - `GET /api/workspaces` - List WhiteNote workspaces (send targets)
 - `POST /api/messages` - Send message (requires authentication)
 - `POST /api/sync/documents/undo` - Undo to previous document version (requires authentication)
+- `POST /api/ai/complete` - DeepSeek FIM completion proxy (requires authentication; `{prompt, suffix}` → `{text}`)
 
 ## Multi-Device Real-Time Sync
 
@@ -287,6 +308,7 @@ Environment variables (`.env`):
   - Controls how long after typing stops before auto-sync
   - Lower values = faster sync but more server requests
   - Higher values = less frequent sync but better performance
+- `DEEPSEEK_API_KEY` - DeepSeek API key for AI text completion (sync-server only; empty/unset → the endpoint answers 503 and the feature is dead but harmless)
 
 ### WebSocket Events
 **Client → Server:**
