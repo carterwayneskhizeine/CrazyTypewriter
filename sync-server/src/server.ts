@@ -6,6 +6,7 @@ import { initializeDatabase } from './config/database';
 import { setupSocketHandlers } from './socket';
 import documentRoutes from './routes/documents';
 import aiRoutes from './routes/ai';
+import ttsRoutes from './routes/tts';
 
 const app = express();
 const httpServer = createServer(app);
@@ -56,6 +57,7 @@ async function startServer() {
     // REST API routes
     app.use('/api/sync/documents', documentRoutes);
     app.use('/api/ai', aiRoutes);
+    app.use('/api/tts', ttsRoutes);
 
     // Setup Socket.io handlers
     setupSocketHandlers(io);

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
-import { Settings, Zap, Flame, Crown, RefreshCcw, X, Eye, Edit, Copy, Check, Monitor, Terminal, Send, CheckCircle2, AlertCircle, Github, Sun, Lock, Undo, FolderKanban, ChevronDown, Sparkles } from 'lucide-react';
+import { Settings, Zap, Flame, Crown, RefreshCcw, X, Eye, Edit, Copy, Check, Monitor, Terminal, Send, CheckCircle2, AlertCircle, Github, Sun, Lock, Undo, FolderKanban, ChevronDown, Sparkles, Volume2, Square } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
@@ -23,6 +23,7 @@ import { MeshBackground, MESH_DEFAULT_COLORS } from './components/MeshBackground
 import { useSync } from './hooks/useSync';
 import { useWorkspaces } from './hooks/useWorkspaces';
 import { useAiComplete } from './hooks/useAiComplete';
+import { useTts, TTS_VOICES, DEFAULT_TTS_VOICE } from './hooks/useTts';
 
 // Sanitizer for the markdown preview: rehype-raw parses typed/pasted HTML
 // into real elements, so everything must pass this schema before rendering
@@ -51,6 +52,7 @@ const DEFAULT_CONFIG: PowerConfig = {
   meshColors: [...MESH_DEFAULT_COLORS],
   meshTextColor: '#9fd8ff',
   aiComplete: false,
+  ttsVoice: DEFAULT_TTS_VOICE,
 };
 
 // localStorage is untrusted input: only accept an array of four #rrggbb
@@ -153,6 +155,9 @@ export default function App() {
         const merged = { ...DEFAULT_CONFIG, ...JSON.parse(stored) };
         merged.meshColors = sanitizeMeshColors(merged.meshColors);
         merged.meshTextColor = sanitizeHexColor(merged.meshTextColor, DEFAULT_CONFIG.meshTextColor);
+        merged.ttsVoice = TTS_VOICES.some((v) => v.id === merged.ttsVoice)
+          ? merged.ttsVoice
+          : DEFAULT_TTS_VOICE;
         return merged;
       }
     } catch { /* corrupted storage - fall back to defaults */ }
@@ -353,6 +358,11 @@ export default function App() {
   });
   const { suggestion: aiSuggestion } = ai;
   const aiGhostRef = useRef<HTMLDivElement>(null);
+
+  // Text-to-speech (Edge TTS via /api/tts/speak). Login-gated twice: the
+  // speaker button/settings render only for logged-in users, and the backend
+  // answers 401 without a verified session cookie.
+  const tts = useTts({ enabled: !!user, voice: config.ttsVoice });
 
   // Persist config (font size, effects toggle, sliders) across reloads
   useEffect(() => {
@@ -1151,6 +1161,18 @@ export default function App() {
                 <Send className={`w-4 h-4 ${isMesh ? '' : isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
               )}
             </button>
+            {/* Read aloud (TTS) - only show when logged in */}
+            <button
+              onClick={() => tts.toggle(text)}
+              className={themeBtnClass}
+              title={tts.speaking ? 'Stop reading' : 'Read aloud'}
+            >
+              {tts.speaking ? (
+                <Square className={`w-4 h-4 animate-pulse ${isMesh ? 'opacity-70' : isTerminal ? 'text-terminal' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700]'}`} />
+              ) : (
+                <Volume2 className={`w-4 h-4 ${isMesh ? '' : isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
+              )}
+            </button>
             </>
             )}
             <button
@@ -1504,6 +1526,40 @@ export default function App() {
                 {ai.error && (
                   <div className="mt-1 text-xs text-red-500">
                     {isTerminal ? `[ERROR] ${ai.error}` : ai.error}
+                  </div>
+                )}
+              </ControlGroup>
+            )}
+
+            {/* Text-to-speech voice — logged-in users only (guests never see
+                it; the backend also rejects them with 401) */}
+            {user && (
+              <ControlGroup label="TEXT TO SPEECH" themeMode={themeMode}>
+                <button
+                  onClick={() => {
+                    tts.stop();
+                    const index = TTS_VOICES.findIndex((v) => v.id === config.ttsVoice);
+                    const next = TTS_VOICES[(index + 1) % TTS_VOICES.length];
+                    setConfig({ ...config, ttsVoice: next.id });
+                  }}
+                  className={`w-full py-2 px-4 border transition-all duration-200 ${
+                    isMesh ? 'border-[#2a5d85] text-[#9fd8ff] font-mono hover:bg-[#2a5d85] hover:text-[#e8f6ff]'
+                      : isTerminal ? 'border-terminal text-terminal font-terminal hover:bg-terminal hover:text-black'
+                      : isVSCode ? 'border-[#007acc] text-[#007acc] font-mono hover:bg-[#007acc] hover:text-white'
+                      : 'border-[#ffd700] text-[#ffd700] font-sans hover:bg-[#ffd700] hover:text-black'
+                  }`}
+                >
+                  {(() => {
+                    const voice = TTS_VOICES.find((v) => v.id === config.ttsVoice) ?? TTS_VOICES[0];
+                    return isTerminal ? `[ VOICE: ${voice.label.toUpperCase()} ]` : `Voice: ${voice.label}`;
+                  })()}
+                </button>
+                <div className={`mt-1 text-xs ${isMesh ? 'text-[#5e88a8] font-mono' : isTerminal ? 'text-terminal-dim font-terminal' : isVSCode ? 'text-[#858585] font-mono' : 'text-[#999999] font-sans'}`}>
+                  {isTerminal ? '[ SPEAKER ICON → READ PAGE ALOUD ]' : 'Tap the speaker icon to read the page aloud · tap again to stop'}
+                </div>
+                {tts.error && (
+                  <div className="mt-1 text-xs text-red-500">
+                    {isTerminal ? `[ERROR] ${tts.error}` : tts.error}
                   </div>
                 )}
               </ControlGroup>

@@ -22,6 +22,7 @@ Gamified text editor with particle effects, screen shake, and combo tracking. Bu
 - **Effects Toggle**: settings panel "Power Mode / Plain Mode" switch (`config.effectsEnabled`, persisted in localStorage `powerConfig`) disables shake/combo/particles/HUD for a plain editing experience
 - **Mesh Color Settings**: settings panel "COLORS" section (mesh theme only): four `<input type="color">` pickers (1 = base background, 2–4 = moving gradient spots) + a "TEXT" picker (editor text color) + a Reset button; palette edits apply imperatively via `setUniforms`, all values persist in localStorage `powerConfig.meshColors` / `powerConfig.meshTextColor`; loaded values are sanitized (`sanitizeMeshColors` / `sanitizeHexColor` in `App.tsx` — malformed values fall back to defaults)
 - **AI Text Completion** (login-only, default off): DeepSeek FIM ghost-text suggestions while typing — see the "AI Text Completion" section below
+- **Text-to-Speech** (login-only): speaker button reads the current page aloud via free Microsoft Edge TTS (no API key) — see the "Text-to-Speech" section below
 - Responsive Design
 
 ## Tech Stack
@@ -144,6 +145,20 @@ DeepSeek FIM (Fill-In-the-Middle) ghost-text completion for prose: pause while t
 - Setting: `config.aiComplete` in localStorage `powerConfig` (default `false` in `DEFAULT_CONFIG`); a 401 surfaces "Login required for AI completion" under the toggle for 4s
 
 
+## Text-to-Speech（语音朗读）
+
+Speaker button in the header reads the current page aloud; requires login. Backed by Microsoft Edge's Read Aloud endpoint through the `node-edge-tts` npm package — **free and keyless**, no API key or env var needed. Upstream is an unofficial Microsoft service: if it changes/breaks, the endpoint answers 502 and the feature degrades harmlessly.
+
+**Login gating is enforced twice:**
+1. Frontend: the speaker button (header) and "TEXT TO SPEECH" settings group render only when `user` exists; `useTts`'s `enabled` flag is `!!user` and the hook stops playback on logout
+2. Backend: `POST /api/tts/speak` runs `validateSession` — guests and expired sessions get 401
+
+**Architecture:**
+- `sync-server/src/routes/tts.ts` — `POST /api/tts/speak` with `{ text, voice? }` → `audio/mpeg` bytes. Voice allowlist (`TTS_VOICES`: 5 zh-CN neural voices + `en-US-AriaNeural`; unknown voice falls back to `zh-CN-XiaoxiaoNeural`), text capped at 1000 chars per chunk, upstream timeout 15s, per-user throttle 60 req/min + 1 in-flight (429 otherwise), same Origin allowlist guard as `routes/ai.ts`; upstream error bodies are never echoed (generic 502)
+- `nginx/default.conf` — `location /api/tts/` proxies to `sync-server:3001/api/tts/` (identity headers blanked; `proxy_read_timeout 30s`)
+- `hooks/useTts.ts` — strips markdown noise, splits the page into ≤300-char sentence chunks, fetches chunks sequentially with next-chunk prefetch, plays through one shared `Audio` element (mobile gesture unlock), revokes blob URLs; `toggle()` starts/stops; 401/429/5xx surface an error that auto-clears after 5s
+- Setting: `config.ttsVoice` in localStorage `powerConfig` (default `zh-CN-XiaoxiaoNeural`, sanitized against `TTS_VOICES` on load); settings sidebar "TEXT TO SPEECH" group cycles the voice label (theme styling like AI COMPLETION). The speaker icon swaps to a pulsing Square while reading. Voice list must stay in sync between `hooks/useTts.ts` and `sync-server/src/routes/tts.ts`
+
 ## Theme System
 Four themes in cyclic rotation: Mesh → Terminal → VS Code → Modern → Mesh
 - **Mesh (default):** Animated WebGL MeshGradient background (Paper Shaders) that reacts to typing; main surfaces are transparent so the gradient shows straight through, all main-UI text color user-settable (default ice blue), no CRT effects
@@ -187,6 +202,8 @@ Colors differ per theme (electronic blue/blue/neon), Modern theme has expanded n
 - `utils/pages.ts` - Multi-page envelope serialization/parsing + localStorage persistence
 - `hooks/useAiComplete.ts` - AI ghost-text completion hook (debounce/fetch/accept)
 - `sync-server/src/routes/ai.ts` - DeepSeek FIM proxy (login-gated, key stays server-side)
+- `hooks/useTts.ts` - Text-to-speech hook (chunking/fetch/sequential audio playback)
+- `sync-server/src/routes/tts.ts` - Edge TTS proxy (login-gated, keyless)
 - `utils/mermaidViewer.ts` - Plain-DOM mermaid renderer with zoom/pan/fullscreen (mermaid v12, dynamic import)
 - `components/MermaidDiagram.tsx` - React wrapper for mermaidViewer, wired via ReactMarkdown `pre` override
 - `components/PageRail.tsx` - Bottom multi-page switcher (add/switch/rename/delete)
@@ -273,6 +290,7 @@ All proxied through nginx to `https://whitenote.goldierill.com`:
 - `POST /api/messages` - Send message (requires authentication)
 - `POST /api/sync/documents/undo` - Undo to previous document version (requires authentication)
 - `POST /api/ai/complete` - DeepSeek FIM completion proxy (requires authentication; `{prompt, suffix}` → `{text}`)
+- `POST /api/tts/speak` - Edge TTS speech proxy (requires authentication; `{text, voice?}` → `audio/mpeg`)
 
 ## Multi-Device Real-Time Sync
 

@@ -26,6 +26,8 @@ export interface PowerConfig {
   meshTextColor: string;
   /** AI ghost-text completion (DeepSeek FIM via /api/ai/complete, login-gated). Default off. */
   aiComplete: boolean;
+  /** Text-to-speech voice id (Edge TTS via /api/tts/speak, login-gated). */
+  ttsVoice: string;
 }
 
 export enum PowerLevel {
