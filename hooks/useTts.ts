@@ -39,6 +39,7 @@ const fetchChunk = async (text: string, voice: string): Promise<Blob> => {
 interface PlaybackRun {
   cancelled: boolean;
   paused: boolean;
+  index: number;
   wake?: () => void;
   startAudio?: () => void;
   releaseAudio?: () => void;
@@ -69,6 +70,7 @@ export function useTts({ enabled, voice, pageId, text, controlsVisible }: {
 }) {
   const [position, setPosition] = useState(IDLE);
   const [error, setError] = useState<string | null>(null);
+  const previousVoice = useRef(voice);
   const runRef = useRef<PlaybackRun | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const requestTail = useRef<Promise<unknown>>(Promise.resolve());
@@ -82,11 +84,11 @@ export function useTts({ enabled, voice, pageId, text, controlsVisible }: {
     [needsSentences, text],
   );
 
-  const showError = (message: string) => {
+  const showError = useCallback((message: string) => {
     setError(message);
     clearTimeout(errorTimer.current);
     errorTimer.current = window.setTimeout(() => setError(null), 5000);
-  };
+  }, []);
 
   const cancel = useCallback(() => {
     const run = runRef.current;
@@ -104,7 +106,7 @@ export function useTts({ enabled, voice, pageId, text, controlsVisible }: {
       cancel();
       clearTimeout(errorTimer.current);
     };
-  }, [cancel, enabled, pageId, text, voice]);
+  }, [cancel, enabled, pageId, text]);
 
   const pause = () => {
     const run = runRef.current;
@@ -115,7 +117,7 @@ export function useTts({ enabled, voice, pageId, text, controlsVisible }: {
     setPosition((current) => ({ ...current, playing: false, visible: false }));
   };
 
-  const playAudio = (blob: Blob, run: PlaybackRun, index: number) =>
+  const playAudio = useCallback((blob: Blob, run: PlaybackRun, index: number) =>
     new Promise<void>((resolve, reject) => {
       const audio = audioRef.current ?? (audioRef.current = new Audio());
       const url = URL.createObjectURL(blob);
@@ -145,29 +147,16 @@ export function useTts({ enabled, voice, pageId, text, controlsVisible }: {
       audio.onerror = () => release(new Error('Audio playback failed'));
       audio.src = url;
       run.startAudio();
-    });
+    }), []);
 
-  const play = async () => {
-    if (!enabled) return;
-    const existing = runRef.current;
-    if (existing) {
-      if (existing.paused) {
-        existing.paused = false;
-        setPosition((current) => ({ ...current, playing: true }));
-        existing.startAudio?.();
-        existing.wake?.();
-      }
-      return;
-    }
-
+  const startPlayback = useCallback(async (start: number) => {
     const parts = sentences ?? getSpeechSentences(text);
     if (!parts.length) {
       showError('Nothing to read');
       return;
     }
 
-    const start = position.index ?? 0;
-    const run: PlaybackRun = { cancelled: false, paused: false };
+    const run: PlaybackRun = { cancelled: false, paused: false, index: start };
     runRef.current = run;
     setPosition((current) => ({ ...current, index: start, playing: true }));
     clearTimeout(errorTimer.current);
@@ -198,6 +187,7 @@ export function useTts({ enabled, voice, pageId, text, controlsVisible }: {
 
         current = chunks.next();
         pending = current.done ? null : enqueue(current.value);
+        run.index = index;
         await playAudio(blob, run, index);
         if (!run.cancelled && current.value?.index !== index) {
           setPosition((state) => ({ ...state, visible: false }));
@@ -213,6 +203,42 @@ export function useTts({ enabled, voice, pageId, text, controlsVisible }: {
         setPosition((current) => ({ ...current, index: null, visible: false, playing: false }));
       }
     }
+  }, [cancel, playAudio, sentences, showError, text, voice]);
+
+  useLayoutEffect(() => {
+    if (previousVoice.current === voice) return;
+    previousVoice.current = voice;
+
+    clearTimeout(errorTimer.current);
+    setError(null);
+    const run = runRef.current;
+    if (!run) return;
+
+    // Audio and prefetch belong to the old voice. Keep the listening position
+    // so the new voice can restart the same sentence, even after a pause.
+    cancel();
+    if (run.paused) {
+      setPosition((current) => ({ ...current, index: run.index }));
+    } else {
+      void startPlayback(run.index);
+    }
+  }, [cancel, startPlayback, voice]);
+
+  const play = () => {
+    if (!enabled) return;
+    const existing = runRef.current;
+    if (existing) {
+      if (existing.paused) {
+        existing.paused = false;
+        setPosition((current) => ({ ...current, playing: true }));
+        existing.startAudio?.();
+        existing.wake?.();
+      }
+      return;
+    }
+
+    void startPlayback(position.index ?? 0);
+
   };
 
   const index = position.index ?? 0;

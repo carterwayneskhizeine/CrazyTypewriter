@@ -1868,7 +1868,8 @@ export default function App() {
                 autoFocus
                 onKeyPress={(e) => {
                   if (e.key === 'Enter') {
-                    (e.target.nextElementSibling as HTMLElement)?.focus();
+                    const passwordInput = e.currentTarget.nextElementSibling;
+                    if (passwordInput instanceof HTMLInputElement) passwordInput.focus();
                   }
                 }}
               />
