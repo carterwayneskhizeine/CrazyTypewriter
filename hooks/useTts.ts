@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { getSpeechSentences, speechChunks, SpeechSentence } from '../utils/ttsText';
+import { findUpdatedSentence, getSpeechSentences, speechChunks, SpeechSentence } from '../utils/ttsText';
 
 export interface TtsVoice {
   id: string;
@@ -70,7 +70,6 @@ export function useTts({ enabled, voice, pageId, text, controlsVisible }: {
 }) {
   const [position, setPosition] = useState(IDLE);
   const [error, setError] = useState<string | null>(null);
-  const previousVoice = useRef(voice);
   const runRef = useRef<PlaybackRun | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const requestTail = useRef<Promise<unknown>>(Promise.resolve());
@@ -83,6 +82,8 @@ export function useTts({ enabled, voice, pageId, text, controlsVisible }: {
     () => needsSentences ? getSpeechSentences(text) : null,
     [needsSentences, text],
   );
+
+  const previous = useRef({ pageId, text, voice, sentences });
 
   const showError = useCallback((message: string) => {
     setError(message);
@@ -106,7 +107,7 @@ export function useTts({ enabled, voice, pageId, text, controlsVisible }: {
       cancel();
       clearTimeout(errorTimer.current);
     };
-  }, [cancel, enabled, pageId, text]);
+  }, [cancel, enabled, pageId]);
 
   const pause = () => {
     const run = runRef.current;
@@ -206,23 +207,39 @@ export function useTts({ enabled, voice, pageId, text, controlsVisible }: {
   }, [cancel, playAudio, sentences, showError, text, voice]);
 
   useLayoutEffect(() => {
-    if (previousVoice.current === voice) return;
-    previousVoice.current = voice;
+    const before = previous.current;
+    previous.current = { pageId, text, voice, sentences };
+    const textChanged = before.text !== text;
+    if (!enabled || before.pageId !== pageId || (!textChanged && before.voice === voice)) return;
 
     clearTimeout(errorTimer.current);
     setError(null);
     const run = runRef.current;
-    if (!run) return;
-
-    // Audio and prefetch belong to the old voice. Keep the listening position
-    // so the new voice can restart the same sentence, even after a pause.
-    cancel();
-    if (run.paused) {
-      setPosition((current) => ({ ...current, index: run.index }));
-    } else {
-      void startPlayback(run.index);
+    const index = run?.index ?? position.index;
+    if (index === null) {
+      if (textChanged) setPosition(IDLE);
+      return;
     }
-  }, [cancel, startPlayback, voice]);
+
+    const updatedIndex = textChanged
+      ? findUpdatedSentence(before.sentences ?? getSpeechSentences(before.text), sentences ?? getSpeechSentences(text), index)
+      : index;
+
+    // Restart using the new text and discard any prefetch from the old run.
+    cancel();
+    if (updatedIndex === -1) {
+      setPosition(IDLE);
+      return;
+    }
+
+    setPosition((current) => ({
+      ...current,
+      index: updatedIndex,
+      highlight: current.highlight === null ? null : updatedIndex,
+      playing: !!run && !run.paused,
+    }));
+    if (run && !run.paused) void startPlayback(updatedIndex);
+  }, [cancel, enabled, pageId, position.index, sentences, startPlayback, text, voice]);
 
   const play = () => {
     if (!enabled) return;
@@ -238,7 +255,6 @@ export function useTts({ enabled, voice, pageId, text, controlsVisible }: {
     }
 
     void startPlayback(position.index ?? 0);
-
   };
 
   const index = position.index ?? 0;
