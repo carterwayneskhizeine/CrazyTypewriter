@@ -408,6 +408,64 @@
         color: #999999;
       }
 
+      .tts-editor-overlay {
+        position: absolute;
+        top: 0;
+        left: 0;
+        z-index: 5;
+        box-sizing: border-box;
+        padding-block: 32px;
+        pointer-events: none;
+        user-select: none;
+        overflow: hidden;
+        white-space: pre-wrap;
+        overflow-wrap: break-word;
+        line-height: 1.625;
+        color: transparent;
+      }
+
+      .tts-highlight {
+        color: inherit;
+        background-color: transparent;
+        transition: background-color 180ms ease, color 180ms ease;
+      }
+
+      .tts-highlight.tts-highlight-visible {
+        color: #fff;
+        background-color: #000;
+        text-shadow: none;
+      }
+
+      @starting-style {
+        .tts-highlight.tts-highlight-visible {
+          color: inherit;
+          background-color: transparent;
+        }
+      }
+
+      .tts-controls {
+        display: flex;
+        justify-content: space-between;
+        gap: 4px;
+        margin-top: 8px;
+      }
+
+      .tts-controls button {
+        min-width: 40px;
+        min-height: 40px;
+        display: grid;
+        place-items: center;
+      }
+
+      .tts-controls button:disabled {
+        opacity: 0.35;
+        cursor: default;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .tts-highlight { transition: none; }
+      }
+
       /* Markdown preview: calm variant of the terminal styles */
       .mesh-markdown-preview {
         overflow-y: auto;
@@ -1759,6 +1817,7 @@
 
       .page-rail-row {
         flex-shrink: 0;
+        width: max-content;
         min-width: 100%;
       }
 

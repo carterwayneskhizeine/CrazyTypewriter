@@ -1,13 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-
-// Text-to-speech via the sync-server proxy at /api/tts/speak (Microsoft Edge
-// Read Aloud, keyless). Login gating is enforced twice: the caller renders
-// the UI only for logged-in users and passes enabled = !!user; the backend
-// answers 401 without a verified session cookie.
-//
-// Long text is split into sentence-sized chunks, requested one at a time
-// (next chunk prefetched while the current one plays) and played through a
-// single shared Audio element so mobile browsers keep the user-gesture unlock.
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { getSpeechSentences, speechChunks, SpeechSentence } from '../utils/ttsText';
 
 export interface TtsVoice {
   id: string;
@@ -26,74 +18,14 @@ export const TTS_VOICES: TtsVoice[] = [
 
 export const DEFAULT_TTS_VOICE = TTS_VOICES[0].id;
 
-const MAX_CHUNK_CHARS = 300; // server caps a single request at 1000
-
 class TtsRequestError extends Error {}
 
-// Read aloud without markdown noise: drop code blocks, turn links into their
-// label, strip headings/quotes/list markers and emphasis markers.
-export const stripMarkdownForSpeech = (input: string): string =>
-  input
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`([^`\n]*)`/g, '$1')
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/^\s{0,3}(#{1,6}|>+)\s?/gm, '')
-    .replace(/^\s{0,3}[-*+]\s+/gm, '')
-    .replace(/[*_~]{1,3}/g, '')
-    .replace(/[ \t]+/g, ' ')
-    .trim();
-
-const hardSplit = (run: string, out: string[]) => {
-  let rest = run;
-  while (rest.length > MAX_CHUNK_CHARS) {
-    const window = rest.slice(0, MAX_CHUNK_CHARS);
-    let cut = Math.max(
-      window.lastIndexOf('，'),
-      window.lastIndexOf(','),
-      window.lastIndexOf('、'),
-      window.lastIndexOf(' ')
-    );
-    if (cut < MAX_CHUNK_CHARS * 0.5) cut = MAX_CHUNK_CHARS;
-    const head = rest.slice(0, cut).trim();
-    if (head) out.push(head);
-    rest = rest.slice(cut).trim();
-  }
-  if (rest) out.push(rest);
-};
-
-// Sentence-aware split, then pack sentences up to MAX_CHUNK_CHARS
-export const splitForSpeech = (text: string): string[] => {
-  const sentences = text.match(/[^。！？!?；;.\n]+[。！？!?；;.]*/g) ?? [];
-  const pieces: string[] = [];
-  for (const sentence of sentences) {
-    const trimmed = sentence.trim();
-    if (!trimmed) continue;
-    if (trimmed.length > MAX_CHUNK_CHARS) hardSplit(trimmed, pieces);
-    else pieces.push(trimmed);
-  }
-  const chunks: string[] = [];
-  let current = '';
-  for (const piece of pieces) {
-    const next = current ? `${current} ${piece}` : piece;
-    if (next.length > MAX_CHUNK_CHARS) {
-      if (current) chunks.push(current);
-      current = piece;
-    } else {
-      current = next;
-    }
-  }
-  if (current) chunks.push(current);
-  return chunks;
-};
-
-const fetchChunk = async (text: string, voice: string, signal: AbortSignal): Promise<Blob> => {
+const fetchChunk = async (text: string, voice: string): Promise<Blob> => {
   const response = await fetch('/api/tts/speak', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
     body: JSON.stringify({ text, voice }),
-    signal,
   });
   if (!response.ok) {
     if (response.status === 401) throw new TtsRequestError('Login required for text-to-speech');
@@ -104,140 +36,210 @@ const fetchChunk = async (text: string, voice: string, signal: AbortSignal): Pro
   return response.blob();
 };
 
-interface UseTtsOptions {
-  /** !!user — when false nothing plays and UI is hidden by the caller */
-  enabled: boolean;
-  voice: string;
+interface PlaybackRun {
+  cancelled: boolean;
+  paused: boolean;
+  wake?: () => void;
+  startAudio?: () => void;
+  releaseAudio?: () => void;
 }
 
-export function useTts({ enabled, voice }: UseTtsOptions) {
-  const [speaking, setSpeaking] = useState(false);
+interface PlaybackPosition {
+  index: number | null;
+  highlight: number | null;
+  visible: boolean;
+  playing: boolean;
+}
+
+const IDLE: PlaybackPosition = { index: null, highlight: null, visible: false, playing: false };
+
+function* toChunks(sentences: SpeechSentence[], from: number): Generator<{ index: number; text: string }, undefined> {
+  for (let index = from; index < sentences.length; index++) {
+    for (const text of speechChunks(sentences[index].text)) yield { index, text };
+  }
+  return undefined;
+}
+
+export function useTts({ enabled, voice, pageId, text, controlsVisible }: {
+  enabled: boolean;
+  voice: string;
+  pageId: string;
+  text: string;
+  controlsVisible: boolean;
+}) {
+  const [position, setPosition] = useState(IDLE);
   const [error, setError] = useState<string | null>(null);
-
-  const speakingRef = useRef(false);
-  const runRef = useRef(0);
-  const controllerRef = useRef<AbortController | null>(null);
+  const runRef = useRef<PlaybackRun | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const errorTimerRef = useRef<number | null>(null);
+  const requestTail = useRef<Promise<unknown>>(Promise.resolve());
+  const errorTimer = useRef<number | undefined>(undefined);
 
-  const showError = useCallback((message: string) => {
+  // Keep sentence parsing out of the typing path while playback and settings
+  // are both idle. The first use of the header speaker parses on demand.
+  const needsSentences = enabled && (controlsVisible || position.index !== null || position.highlight !== null);
+  const sentences = useMemo(
+    () => needsSentences ? getSpeechSentences(text) : null,
+    [needsSentences, text],
+  );
+
+  const showError = (message: string) => {
     setError(message);
-    if (errorTimerRef.current !== null) clearTimeout(errorTimerRef.current);
-    errorTimerRef.current = window.setTimeout(() => setError(null), 5000);
+    clearTimeout(errorTimer.current);
+    errorTimer.current = window.setTimeout(() => setError(null), 5000);
+  };
+
+  const cancel = useCallback(() => {
+    const run = runRef.current;
+    if (!run) return;
+    runRef.current = null;
+    run.cancelled = true;
+    run.wake?.();
+    run.releaseAudio?.();
   }, []);
 
-  const stop = useCallback(() => {
-    runRef.current += 1;
-    controllerRef.current?.abort();
-    controllerRef.current = null;
-    if (audioRef.current) {
-      audioRef.current.onended = null;
-      audioRef.current.onerror = null;
-      audioRef.current.pause();
-      audioRef.current.removeAttribute('src');
-      audioRef.current.load();
-    }
-    if (speakingRef.current) {
-      speakingRef.current = false;
-      setSpeaking(false);
-    }
-  }, []);
+  useLayoutEffect(() => {
+    setPosition(IDLE);
+    setError(null);
+    return () => {
+      cancel();
+      clearTimeout(errorTimer.current);
+    };
+  }, [cancel, enabled, pageId, text, voice]);
 
-  const playBlob = (blob: Blob, signal: AbortSignal) =>
+  const pause = () => {
+    const run = runRef.current;
+    if (run) {
+      run.paused = true;
+      audioRef.current?.pause();
+    }
+    setPosition((current) => ({ ...current, playing: false, visible: false }));
+  };
+
+  const playAudio = (blob: Blob, run: PlaybackRun, index: number) =>
     new Promise<void>((resolve, reject) => {
       const audio = audioRef.current ?? (audioRef.current = new Audio());
       const url = URL.createObjectURL(blob);
-      let settled = false;
-      const cleanup = (err?: unknown) => {
-        if (settled) return;
-        settled = true;
-        audio.onended = null;
-        audio.onerror = null;
-        signal.removeEventListener('abort', onAbort);
+      const release = (error?: unknown) => {
+        if (run.releaseAudio !== release) return;
+        run.startAudio = undefined;
+        run.releaseAudio = undefined;
+        audio.onended = audio.onerror = audio.onplaying = null;
         audio.pause();
         audio.removeAttribute('src');
         audio.load();
         URL.revokeObjectURL(url);
-        if (err) reject(err);
+        if (error) reject(error);
         else resolve();
       };
-      const onAbort = () => cleanup(new DOMException('Aborted', 'AbortError'));
-      if (signal.aborted) {
-        onAbort();
-        return;
-      }
-      signal.addEventListener('abort', onAbort, { once: true });
-      audio.onended = () => cleanup();
-      audio.onerror = () => cleanup(new Error('Audio playback failed'));
+      run.releaseAudio = release;
+      run.startAudio = () => {
+        audio.play().catch((error) => {
+          if (run.paused && error instanceof DOMException && error.name === 'AbortError') return;
+          release(error);
+        });
+      };
+      audio.onplaying = () => {
+        if (!run.paused) setPosition({ index, highlight: index, visible: true, playing: true });
+      };
+      audio.onended = () => release();
+      audio.onerror = () => release(new Error('Audio playback failed'));
       audio.src = url;
-      audio.play().catch((err) => cleanup(err));
+      run.startAudio();
     });
 
-  const speak = useCallback(
-    async (rawText: string) => {
-      if (!enabled) return;
-      const chunks = splitForSpeech(stripMarkdownForSpeech(rawText));
-      if (!chunks.length) {
-        showError('Nothing to read');
-        return;
+  const play = async () => {
+    if (!enabled) return;
+    const existing = runRef.current;
+    if (existing) {
+      if (existing.paused) {
+        existing.paused = false;
+        setPosition((current) => ({ ...current, playing: true }));
+        existing.startAudio?.();
+        existing.wake?.();
       }
-      stop(); // cancel any current playback
-      const runId = ++runRef.current;
-      const controller = new AbortController();
-      controllerRef.current = controller;
-      speakingRef.current = true;
-      setSpeaking(true);
-      setError(null);
+      return;
+    }
 
-      try {
-        let pending = fetchChunk(chunks[0], voice, controller.signal);
-        pending.catch(() => { /* handled below; avoid unhandled rejection on stop */ });
-        for (let i = 0; i < chunks.length; i++) {
-          const blob = await pending;
-          if (runId !== runRef.current || controller.signal.aborted) return;
-          if (i + 1 < chunks.length) {
-            pending = fetchChunk(chunks[i + 1], voice, controller.signal);
-            pending.catch(() => { /* handled on next loop iteration */ });
-          }
-          await playBlob(blob, controller.signal);
+    const parts = sentences ?? getSpeechSentences(text);
+    if (!parts.length) {
+      showError('Nothing to read');
+      return;
+    }
+
+    const start = position.index ?? 0;
+    const run: PlaybackRun = { cancelled: false, paused: false };
+    runRef.current = run;
+    setPosition((current) => ({ ...current, index: start, playing: true }));
+    clearTimeout(errorTimer.current);
+    setError(null);
+
+    // The server permits one request per user at a time. Let an in-flight
+    // prefetch settle before requesting audio for a new selection.
+    const enqueue = (chunk: { text: string }) => {
+      const request = requestTail.current.then(() =>
+        run.cancelled ? null : fetchChunk(chunk.text, voice),
+      );
+      requestTail.current = request.catch(() => {});
+      return request;
+    };
+
+    try {
+      const chunks = toChunks(parts, start);
+      let current = chunks.next();
+      let pending = current.done ? null : enqueue(current.value);
+      while (!current.done && pending) {
+        const { index } = current.value;
+        const blob = await pending;
+        while (run.paused && !run.cancelled) {
+          await new Promise<void>((resolve) => { run.wake = resolve; });
+          run.wake = undefined;
         }
-      } catch (err) {
-        if (runId !== runRef.current) return;
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (run.cancelled || !blob) return;
+
+        current = chunks.next();
+        pending = current.done ? null : enqueue(current.value);
+        await playAudio(blob, run, index);
+        if (!run.cancelled && current.value?.index !== index) {
+          setPosition((state) => ({ ...state, visible: false }));
+        }
+      }
+    } catch (err) {
+      if (!run.cancelled) {
         showError(err instanceof TtsRequestError ? err.message : 'Text-to-speech failed');
-      } finally {
-        if (runId === runRef.current) {
-          controllerRef.current = null;
-          speakingRef.current = false;
-          setSpeaking(false);
-        }
       }
-    },
-    [enabled, voice, stop, showError]
-  );
-
-  const toggle = useCallback(
-    (text: string) => {
-      if (!enabled) return;
-      if (speakingRef.current) {
-        stop();
-        return;
+    } finally {
+      if (runRef.current === run) {
+        cancel();
+        setPosition((current) => ({ ...current, index: null, visible: false, playing: false }));
       }
-      void speak(text);
-    },
-    [enabled, speak, stop]
-  );
+    }
+  };
 
-  // Logout / feature disabled → stop immediately
-  useEffect(() => {
-    if (!enabled) stop();
-  }, [enabled, stop]);
+  const index = position.index ?? 0;
+  const previousIndex = index - 1;
+  const nextIndex = index + 1;
+  const nextLineIndex = sentences?.findIndex((sentence) => sentence.line > sentences[index]?.line) ?? -1;
 
-  // Cleanup on unmount
-  useEffect(() => () => {
-    stop();
-    if (errorTimerRef.current !== null) clearTimeout(errorTimerRef.current);
-  }, [stop]);
+  const seek = (target: number) => {
+    if (!enabled || target < 0 || !sentences?.[target]) return;
+    cancel();
+    setPosition({ index: target, highlight: target, visible: true, playing: false });
+  };
 
-  return { speaking, error, toggle, stop };
+  return {
+    playing: position.playing,
+    error,
+    highlight: enabled && position.highlight !== null ? sentences?.[position.highlight] : undefined,
+    highlightVisible: position.visible,
+    play,
+    pause,
+    canPause: position.playing || position.visible,
+    canGoPrevious: previousIndex >= 0,
+    canGoNext: nextIndex < (sentences?.length ?? 0),
+    canGoNextLine: nextLineIndex >= 0,
+    previous: () => seek(previousIndex),
+    next: () => seek(nextIndex),
+    nextLine: () => seek(nextLineIndex),
+    toggle: () => position.playing ? pause() : void play(),
+  };
 }

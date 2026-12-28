@@ -115,7 +115,7 @@ Google-Docs-mobile-style bottom page rail: edit several pages in one session and
 **UI** (`components/PageRail.tsx`):
 - Footer in the body flex column (below `<main>`, `<main>` is `flex-1 min-h-0` and shrinks to make room)
 - **Collapsed by default**: a small chevron toggle sits bottom-center of the screen; tap to expand (chevron flips to down and moves above the rail, centered), tap again to collapse. Purely manual — independent of the mobile soft keyboard; state resets to collapsed on reload
-- Expanded: horizontally swipeable row of page cards (title + first-line preview) + trailing borderless **+** button → new page appended at the end and activated; cards auto-scroll the active card into view
+- Expanded: horizontally swipeable row of page cards (title + first-line preview) + trailing borderless **+** button → new page appended at the end and activated; expanding the rail or adding a page scrolls to the trailing **+** button; switching pages scrolls the selected card into view
 - Tap card → switch page (textarea scroll + gutter transform reset to top)
 - Pencil on the active card → inline rename (Enter/blur commits, Esc cancels, empty titles rejected)
 - Trash on the active card → two-tap confirm (2.5s window); the only remaining page can't be deleted; deleting the active page activates the nearest neighbor
@@ -147,7 +147,7 @@ DeepSeek FIM (Fill-In-the-Middle) ghost-text completion for prose: pause while t
 
 ## Text-to-Speech（语音朗读）
 
-Speaker button in the header reads the current page aloud; requires login. Backed by Microsoft Edge's Read Aloud endpoint through the `node-edge-tts` npm package — **free and keyless**, no API key or env var needed. Upstream is an unofficial Microsoft service: if it changes/breaks, the endpoint answers 502 and the feature degrades harmlessly.
+The speaker button in the header plays or pauses the current page. The settings sidebar also provides play, pause, previous sentence, next sentence, and skip to the next non-empty spoken line. Navigation highlights its destination and waits for Play; Pause fades the highlight out and preserves the audio position for resume. Active and selected sentences have black backgrounds and white text in all four themes, in both the editor and Markdown preview. Requires login. Backed by Microsoft Edge's Read Aloud endpoint through the `node-edge-tts` npm package — **free and keyless**, no API key or env var needed. Upstream is an unofficial Microsoft service: if it changes/breaks, the endpoint answers 502 and the feature degrades harmlessly.
 
 **Login gating is enforced twice:**
 1. Frontend: the speaker button (header) and "TEXT TO SPEECH" settings group render only when `user` exists; `useTts`'s `enabled` flag is `!!user` and the hook stops playback on logout
@@ -156,8 +156,10 @@ Speaker button in the header reads the current page aloud; requires login. Backe
 **Architecture:**
 - `sync-server/src/routes/tts.ts` — `POST /api/tts/speak` with `{ text, voice? }` → `audio/mpeg` bytes. Voice allowlist (`TTS_VOICES`: 5 zh-CN neural voices + `en-US-AriaNeural`; unknown voice falls back to `zh-CN-XiaoxiaoNeural`), text capped at 1000 chars per chunk, upstream timeout 15s, per-user throttle 60 req/min + 1 in-flight (429 otherwise), same Origin allowlist guard as `routes/ai.ts`; upstream error bodies are never echoed (generic 502)
 - `nginx/default.conf` — `location /api/tts/` proxies to `sync-server:3001/api/tts/` (identity headers blanked; `proxy_read_timeout 30s`)
-- `hooks/useTts.ts` — strips markdown noise, splits the page into ≤300-char sentence chunks, fetches chunks sequentially with next-chunk prefetch, plays through one shared `Audio` element (mobile gesture unlock), revokes blob URLs; `toggle()` starts/stops; 401/429/5xx surface an error that auto-clears after 5s
-- Setting: `config.ttsVoice` in localStorage `powerConfig` (default `zh-CN-XiaoxiaoNeural`, sanitized against `TTS_VOICES` on load); settings sidebar "TEXT TO SPEECH" group cycles the voice label (theme styling like AI COMPLETION). The speaker icon swaps to a pulsing Square while reading. Voice list must stay in sync between `hooks/useTts.ts` and `sync-server/src/routes/tts.ts`
+- `hooks/useTts.ts` — plays sentences through one shared `Audio` element with next-chunk prefetch, revokes blob URLs, and resets on document or voice changes and logout. HTTP errors clear after 5s.
+- `utils/ttsText.ts` — strips Markdown syntax while tracking source ranges and original line numbers. Long sentences use multiple audio requests of up to 1000 characters without changing the highlight or navigation unit.
+- `App.tsx` and `utils/ttsPreview.ts` — the editor mirrors the textarea for the highlight and keeps it aligned on scroll. The Markdown preview uses source offsets in its rendered text nodes. Both follow the highlighted sentence as playback advances.
+- Setting: `config.ttsVoice` in localStorage `powerConfig` (default `zh-CN-XiaoxiaoNeural`, sanitized against `TTS_VOICES` on load). Keep the voice list in sync between `hooks/useTts.ts` and `sync-server/src/routes/tts.ts`.
 
 ## Theme System
 Four themes in cyclic rotation: Mesh → Terminal → VS Code → Modern → Mesh

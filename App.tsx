@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
-import { Settings, Zap, Flame, Crown, RefreshCcw, X, Eye, Edit, Copy, Check, Monitor, Terminal, Send, CheckCircle2, AlertCircle, Github, Sun, Lock, Undo, FolderKanban, ChevronDown, Sparkles, Volume2, Square } from 'lucide-react';
+import { Settings, Zap, Flame, Crown, RefreshCcw, X, Eye, Edit, Copy, Check, Monitor, Terminal, Send, CheckCircle2, AlertCircle, Github, Sun, Lock, Undo, FolderKanban, ChevronDown, Sparkles, Volume2, Pause, Play, SkipBack, SkipForward, FastForward } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
@@ -24,6 +24,7 @@ import { useSync } from './hooks/useSync';
 import { useWorkspaces } from './hooks/useWorkspaces';
 import { useAiComplete } from './hooks/useAiComplete';
 import { useTts, TTS_VOICES, DEFAULT_TTS_VOICE } from './hooks/useTts';
+import { followSpeech, highlightSpeechInPreview } from './utils/ttsPreview';
 
 // Sanitizer for the markdown preview: rehype-raw parses typed/pasted HTML
 // into real elements, so everything must pass this schema before rendering
@@ -362,7 +363,15 @@ export default function App() {
   // Text-to-speech (Edge TTS via /api/tts/speak). Login-gated twice: the
   // speaker button/settings render only for logged-in users, and the backend
   // answers 401 without a verified session cookie.
-  const tts = useTts({ enabled: !!user, voice: config.ttsVoice });
+  const tts = useTts({ enabled: !!user, voice: config.ttsVoice, pageId: activePageId, text, controlsVisible: showConfig });
+  const ttsOverlayRef = useRef<HTMLDivElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const speechHighlight = tts.highlight;
+  const speechVisible = tts.highlightVisible;
+  const previewSpeechPlugin = useMemo(
+    () => highlightSpeechInPreview(text, speechHighlight, speechVisible),
+    [text, speechHighlight, speechVisible],
+  );
 
   // Persist config (font size, effects toggle, sliders) across reloads
   useEffect(() => {
@@ -527,6 +536,30 @@ export default function App() {
     ro.observe(ta);
     return () => ro.disconnect();
   }, []);
+
+  useLayoutEffect(() => {
+    const overlay = ttsOverlayRef.current;
+    const textarea = inputRef.current;
+    if (!overlay || !textarea) return;
+    const matchTextarea = () => {
+      overlay.style.width = `${textarea.clientWidth}px`;
+      overlay.style.height = `${textarea.clientHeight}px`;
+      overlay.scrollTop = textarea.scrollTop;
+    };
+    matchTextarea();
+    const observer = new ResizeObserver(matchTextarea);
+    observer.observe(textarea);
+    return () => observer.disconnect();
+  }, [speechHighlight, viewMode, themeMode, config.fontSize, gutterWidthPx]);
+
+  useLayoutEffect(() => {
+    if (!speechVisible || !speechHighlight) return;
+    const viewport = viewMode === 'edit' ? inputRef.current : previewRef.current;
+    const layer = viewMode === 'edit' ? ttsOverlayRef.current : previewRef.current;
+    if (!viewport || !layer) return;
+    followSpeech(viewport, Array.from(layer.querySelectorAll('.tts-highlight-visible')));
+    if (viewMode === 'edit') layer.scrollTop = viewport.scrollTop;
+  }, [speechVisible, speechHighlight, viewMode]);
 
   // --- Input Handling ---
 
@@ -1163,12 +1196,13 @@ export default function App() {
             </button>
             {/* Read aloud (TTS) - only show when logged in */}
             <button
-              onClick={() => tts.toggle(text)}
+              onClick={tts.toggle}
               className={themeBtnClass}
-              title={tts.speaking ? 'Stop reading' : 'Read aloud'}
+              title={tts.playing ? 'Pause reading' : 'Read aloud'}
+              aria-label={tts.playing ? 'Pause reading' : 'Read aloud'}
             >
-              {tts.speaking ? (
-                <Square className={`w-4 h-4 animate-pulse ${isMesh ? 'opacity-70' : isTerminal ? 'text-terminal' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700]'}`} />
+              {tts.playing ? (
+                <Pause className={`w-4 h-4 animate-pulse ${isMesh ? 'opacity-70' : isTerminal ? 'text-terminal' : isVSCode ? 'text-[#007acc]' : 'text-[#ffd700]'}`} />
               ) : (
                 <Volume2 className={`w-4 h-4 ${isMesh ? '' : isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
               )}
@@ -1207,6 +1241,8 @@ export default function App() {
             <button
               onClick={() => setShowConfig(!showConfig)}
               className={themeBtnClass}
+              aria-label="Settings"
+              aria-expanded={showConfig}
             >
               <Settings className={`w-4 h-4 ${isMesh ? '' : isTerminal ? '' : isVSCode ? 'text-[#858585]' : 'text-[#cccccc]'}`} />
             </button>
@@ -1351,6 +1387,9 @@ export default function App() {
                 if (gutterInnerRef.current) {
                   gutterInnerRef.current.style.transform = `translateY(${-e.currentTarget.scrollTop}px)`;
                 }
+                if (ttsOverlayRef.current) {
+                  ttsOverlayRef.current.scrollTop = e.currentTarget.scrollTop;
+                }
                 if (aiGhostRef.current) {
                   aiGhostRef.current.scrollTop = e.currentTarget.scrollTop;
                 }
@@ -1360,6 +1399,24 @@ export default function App() {
               placeholder={isMesh ? '// Start typing — the gradient listens...' : isTerminal ? "// START TYPING TO CHARGE YOUR POWER..." : isVSCode ? "// Start typing to charge your power..." : "// Start typing to unleash your power..."}
               style={{ display: viewMode === 'edit' ? 'block' : 'none', fontSize: `${config.fontSize}px`, paddingLeft: `${14 + gutterWidthPx}px`, paddingRight: `${14 + gutterWidthPx}px`, color: isMesh ? config.meshTextColor : undefined }}
             />
+            {speechHighlight && viewMode === 'edit' && (
+              <div
+                ref={ttsOverlayRef}
+                aria-hidden
+                className={`tts-editor-overlay ${isTerminal ? 'font-terminal' : isModern ? 'font-sans' : 'font-mono'}`}
+                style={{ fontSize: config.fontSize, paddingInline: 14 + gutterWidthPx }}
+              >
+                {text.slice(0, speechHighlight.start)}
+                <mark
+                  key={speechHighlight.start}
+                  className={`tts-highlight ${speechVisible ? 'tts-highlight-visible' : ''}`}
+                >
+                  {text.slice(speechHighlight.start, speechHighlight.end)}
+                </mark>
+                {text.slice(speechHighlight.end)}
+                {text.endsWith('\n') && '\u200b'}
+              </div>
+            )}
             {/* AI ghost-text suggestion: an overlay mirroring the textarea's exact
                 box model (font class, size, padding) — prefix rendered transparent,
                 completion dimmed, so text wraps pixel-for-pixel like the real text */}
@@ -1400,14 +1457,16 @@ export default function App() {
               </button>
             )}
             <div
+              ref={previewRef}
               className={previewClass}
               style={{ display: viewMode === 'preview' ? 'block' : 'none', fontSize: `${config.fontSize}px`, color: isMesh ? config.meshTextColor : undefined }}
             >
               {viewMode === 'preview' && (
                 <ReactMarkdown
                   remarkPlugins={[remarkGfm]}
-                  rehypePlugins={[rehypeRaw, [rehypeSanitize, markdownSanitizeSchema], rehypeHighlight]}
+                  rehypePlugins={[rehypeRaw, [rehypeSanitize, markdownSanitizeSchema], previewSpeechPlugin, rehypeHighlight]}
                   components={{
+                    mark: ({ node, ...props }) => <mark key={speechHighlight?.start} {...props} />,
                     pre: ({ children }) => {
                       const mermaidCode = extractMermaidCode(children);
                       if (mermaidCode !== null) {
@@ -1537,7 +1596,6 @@ export default function App() {
               <ControlGroup label="TEXT TO SPEECH" themeMode={themeMode}>
                 <button
                   onClick={() => {
-                    tts.stop();
                     const index = TTS_VOICES.findIndex((v) => v.id === config.ttsVoice);
                     const next = TTS_VOICES[(index + 1) % TTS_VOICES.length];
                     setConfig({ ...config, ttsVoice: next.id });
@@ -1554,8 +1612,26 @@ export default function App() {
                     return isTerminal ? `[ VOICE: ${voice.label.toUpperCase()} ]` : `Voice: ${voice.label}`;
                   })()}
                 </button>
-                <div className={`mt-1 text-xs ${isMesh ? 'text-[#5e88a8] font-mono' : isTerminal ? 'text-terminal-dim font-terminal' : isVSCode ? 'text-[#858585] font-mono' : 'text-[#999999] font-sans'}`}>
-                  {isTerminal ? '[ SPEAKER ICON → READ PAGE ALOUD ]' : 'Tap the speaker icon to read the page aloud · tap again to stop'}
+                <div role="group" aria-label="Read aloud controls" className="tts-controls">
+                  {[
+                    { label: 'Previous sentence', icon: SkipBack, action: tts.previous, disabled: !tts.canGoPrevious },
+                    { label: 'Play reading', icon: Play, action: tts.play, disabled: tts.playing },
+                    { label: 'Pause reading', icon: Pause, action: tts.pause, disabled: !tts.canPause },
+                    { label: 'Next sentence', icon: SkipForward, action: tts.next, disabled: !tts.canGoNext },
+                    { label: 'Skip to next line', icon: FastForward, action: tts.nextLine, disabled: !tts.canGoNextLine },
+                  ].map(({ label, icon: Icon, action, disabled }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className={themeBtnClass}
+                      aria-label={label}
+                      title={label}
+                      onClick={action}
+                      disabled={disabled}
+                    >
+                      <Icon className="w-4 h-4" />
+                    </button>
+                  ))}
                 </div>
                 {tts.error && (
                   <div className="mt-1 text-xs text-red-500">

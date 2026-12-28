@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Plus, Pencil, Trash2, AlertTriangle, ChevronUp, ChevronDown } from 'lucide-react';
 import { EditorPage, ThemeMode } from '../types';
 
@@ -41,10 +41,56 @@ export const PageRail: React.FC<PageRailProps> = ({
   const activeCardRef = useRef<HTMLDivElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
 
-  // Keep the active card visible when switching/adding pages or expanding
-  useEffect(() => {
-    activeCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
-  }, [activePageId, pages.length, expanded]);
+  const railRef = useRef<HTMLDivElement>(null);
+  const previousCount = useRef(pages.length);
+  const pinEnd = useRef(false);
+  const pinnedLeft = useRef(0);
+  const scrollToEnd = React.useCallback(() => {
+    const rail = railRef.current;
+    if (!rail) return;
+    rail.scrollLeft = rail.scrollWidth;
+    pinnedLeft.current = rail.scrollLeft;
+  }, []);
+
+  useLayoutEffect(() => {
+    const rail = railRef.current;
+    const added = pages.length > previousCount.current;
+    previousCount.current = pages.length;
+    if (!rail) return;
+    if (added) {
+      pinEnd.current = true;
+      scrollToEnd();
+      return;
+    }
+
+    pinEnd.current = false;
+    const activeCard = activeCardRef.current;
+    if (activeCard) {
+      const railBounds = rail.getBoundingClientRect();
+      const cardBounds = activeCard.getBoundingClientRect();
+      if (cardBounds.left < railBounds.left || cardBounds.right > railBounds.right) {
+        rail.scrollLeft += cardBounds.left < railBounds.left
+          ? cardBounds.left - railBounds.left
+          : cardBounds.right - railBounds.right;
+      }
+    }
+  }, [activePageId, pages.length, scrollToEnd]);
+
+  // Keep the trailing button in view as the new row and its cards lay out.
+  // The user can still swipe back to earlier cards.
+  useLayoutEffect(() => {
+    const rail = railRef.current;
+    const row = rail?.firstElementChild;
+    if (!expanded || !rail || !row) return;
+    pinEnd.current = true;
+    scrollToEnd();
+    const observer = new ResizeObserver(() => {
+      if (pinEnd.current) scrollToEnd();
+    });
+    observer.observe(rail);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [expanded, scrollToEnd]);
 
   // Focus + select the title text when inline rename opens
   useEffect(() => {
@@ -210,7 +256,15 @@ export const PageRail: React.FC<PageRailProps> = ({
       </button>
       {expanded && (
         <div className={`${railClass} w-full`}>
-          <div className="page-rail min-w-0 flex-1">
+          <div
+            ref={railRef}
+            className="page-rail min-w-0 flex-1"
+            onScroll={(event) => {
+              if (Math.abs(event.currentTarget.scrollLeft - pinnedLeft.current) > 1) {
+                pinEnd.current = false;
+              }
+            }}
+          >
             <div className="page-rail-row flex items-center gap-2 py-2">
               {pages.map((page) => {
                 const active = page.id === activePageId;
