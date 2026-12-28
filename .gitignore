@@ -44,3 +44,6 @@ tmpclaude-*-cwd
 
 # Local Docker Compose overrides (machine-specific ports / host gateways)
 compose.override.yaml
+
+# Codex
+.codex/*
